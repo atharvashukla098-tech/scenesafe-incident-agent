@@ -35,17 +35,23 @@ def main():
     config.load_env()
     from . import pipeline
     port = config.get_int("SCENESAFE_ACT_PORT", 8202)
+    from . import isolation
+    isolation.self_check("act")
     adapter = HttpTargetAdapter(config.target_url(), config.waf_url(), config.get("TARGET_ADMIN_TOKEN", ""))
     pub = keys.read_hex(config.key_path("ACTION_PUBLIC_KEY_PATH"))
     from . import db
     db.init(config.db_path()).close()
-    core = ActCore(config.db_path(), adapter, pub, pipeline.verify,
+    core = ActCore(config.db_path(), adapter, pub, pipeline.verify, ledger_path=str(config.path("ACT_LEDGER_PATH", "data/act_ledger.db")),
                    canary_window_seconds=float(config.get("CANARY_WINDOW_SECONDS", "5")),
                    canary_probes=config.get_int("CANARY_PROBES_PER_WINDOW", 20))
-    try:
-        print("startup reconcile:", core.reconcile(at_startup=True), flush=True)
+    from .act_core import InstanceLock
+    lock = InstanceLock(core.ledger_path)  # noqa: F841 - held for the process lifetime
+    try:  # single instance => any EXECUTING action is orphaned by a crash: reconcile all of them now
+        print("startup reconcile:", core.reconcile(stuck_after=0, at_startup=True), flush=True)
     except Exception as e:  # noqa: BLE001 - target may not be up yet; actions stay flagged until next reconcile
         print(f"startup reconcile deferred: {type(e).__name__}", file=sys.stderr, flush=True)
+    keeper = db.connect(config.db_path())  # held open so -wal/-shm persist for read-only readers in other accounts
+    keeper.execute("SELECT 1").fetchone()
     app = build_act_app(core, {config.get("SCENESAFE_ACT_TOKEN", ""): "executor"}, port,
                         config.ROOT / "manifests" / "catalog_act.sha256")
     if not app.catalog_ok():

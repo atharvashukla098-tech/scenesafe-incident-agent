@@ -9,44 +9,16 @@ Typing the first 8 chars of the plan hash proves the operator saw the exact plan
 """
 import argparse
 import json
+import os
 import sys
 
 from . import config, db, keys, receipts
-from .adapters import AckLost, HttpTargetAdapter, TargetRejected
+from .adapters import AckLost, TargetRejected
+from .operator_auth import AuthError, authenticate, enroll, otpauth_uri
 
 
 class ApprovalError(Exception):
     pass
-
-
-def _operators_path():
-    return config.path("OPERATORS_FILE", "data/operators.json")
-
-
-def set_pin(name, pin):
-    """Store a scrypt hash of the operator PIN (file mode 600). The PIN itself is never stored."""
-    import hashlib, os
-    path = _operators_path()
-    ops = json.loads(path.read_text()) if path.exists() else {}
-    salt = os.urandom(16)
-    ops[name] = {"salt": salt.hex(), "hash": hashlib.scrypt(pin.encode(), salt=salt, n=2 ** 14, r=8, p=1).hex()}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump(ops, f)
-
-
-def verify_operator(name, pin):
-    """Fail closed: no operators file or unknown operator means no approvals."""
-    import hashlib, hmac
-    path = _operators_path()
-    if not path.exists():
-        return False
-    rec = json.loads(path.read_text()).get(name)
-    if not rec or not pin:
-        return False
-    h = hashlib.scrypt(pin.encode(), salt=bytes.fromhex(rec["salt"]), n=2 ** 14, r=8, p=1)
-    return hmac.compare_digest(h, bytes.fromhex(rec["hash"]))
 
 
 def _plan(conn, plan_id):
@@ -88,8 +60,10 @@ def approve(conn, plan_id, approver, confirm, action_seed, adapter, verify_evide
         try:
             if adapter.get_state()["current_deployment_id"] != p["expected_deployment_id"]:
                 raise ApprovalError("deployment drift: current deployment differs from the plan")
-        except (AckLost, TargetRejected):
+        except AckLost:
             raise ApprovalError("target unreachable") from None
+        except TargetRejected as e:
+            raise ApprovalError(f"target refused state read (HTTP {e.status})") from None
     plan = {"incident_id": p["incident_id"], "action_type": p["action_type"], "args": json.loads(p["args_json"]),
             "evidence_sha256": p["evidence_sha256"], "plan_id": p["plan_id"], "plan_hash": p["plan_hash"],
             "expected_deployment_id": p["expected_deployment_id"],
@@ -115,12 +89,32 @@ def deny(conn, plan_id, approver, allowed_approvers):
         db.audit(conn, "gate1", "deny", approver, "ALLOWED", "denied at gate 1", plan_id)
 
 
+def _login(conn, name, action, plan_id):
+    """PIN + TOTP. Env overrides exist only for scripted drills/tests; never set them in a real session."""
+    import getpass
+    pin = config.get("SCENESAFE_OPERATOR_PIN") or getpass.getpass(f"PIN for {name}: ")
+    code = config.get("SCENESAFE_OPERATOR_TOTP") or input("6-digit authenticator code: ").strip()
+    try:
+        authenticate(name, pin, code)
+    except AuthError as e:
+        print(f"REFUSED: {e}", file=sys.stderr)
+        db.audit(conn, "gate1", action, name, "REJECTED", "operator_auth_failed", plan_id)
+        return False
+    try:
+        os_user = getpass.getuser()
+    except (KeyError, OSError):
+        os_user = f"uid{os.getuid()}"     # numeric service account without a passwd entry
+    who = f"{name} (os_user={os_user}, uid={os.getuid()})"
+    db.audit(conn, "gate1", "login", name, "ALLOWED", who, plan_id)
+    return True
+
+
 def main(argv=None):
     config.load_env()
     ap = argparse.ArgumentParser(prog="approval_cli")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list")
-    sp = sub.add_parser("set-pin")
+    sp = sub.add_parser("enroll")
     sp.add_argument("operator")
     for c in ("show", "approve", "deny"):
         s = sub.add_parser(c)
@@ -130,14 +124,19 @@ def main(argv=None):
         if c == "approve":
             s.add_argument("--confirm")
     a = ap.parse_args(argv)
-    if a.cmd == "set-pin":
+    if a.cmd == "enroll":
         import getpass
         pin = getpass.getpass(f"New PIN for {a.operator} (min 8 chars): ")
-        if len(pin) < 8 or pin != getpass.getpass("Repeat PIN: "):
-            print("REFUSED: PIN too short or mismatch", file=sys.stderr)
+        if pin != getpass.getpass("Repeat PIN: "):
+            print("REFUSED: PIN mismatch", file=sys.stderr)
             return 2
-        set_pin(a.operator, pin)
-        print(f"PIN stored (scrypt) for {a.operator}")
+        try:
+            secret = enroll(a.operator, pin)
+        except AuthError as e:
+            print(f"REFUSED: {e}", file=sys.stderr)
+            return 2
+        print(f"Enrolled {a.operator}. Add this to an authenticator app now (shown once):")
+        print(otpauth_uri(a.operator, secret))
         return 0
     conn = db.init(config.db_path())
     allowed = [x.strip() for x in config.get("APPROVERS", "").split(",") if x.strip()]
@@ -150,24 +149,19 @@ def main(argv=None):
         return 0
     try:
         if a.cmd == "deny":
-            import getpass
-            if not verify_operator(a.approver, config.get("SCENESAFE_OPERATOR_PIN") or getpass.getpass(f"PIN for {a.approver}: ")):
-                print("REFUSED: operator authentication failed", file=sys.stderr)
+            if not _login(conn, a.approver, "deny", a.plan_id):
                 return 2
             deny(conn, a.plan_id, a.approver, allowed)
             print(f"{a.plan_id} DENIED (terminal)")
             return 0
         p = _plan(conn, a.plan_id)
-        import getpass
-        pin = config.get("SCENESAFE_OPERATOR_PIN") or getpass.getpass(f"PIN for {a.approver}: ")
-        if not verify_operator(a.approver, pin):
-            print("REFUSED: operator authentication failed (run set-pin first)", file=sys.stderr)
-            db.audit(conn, "gate1", "approve", a.approver, "REJECTED", "operator_auth_failed", a.plan_id)
+        if not _login(conn, a.approver, "approve", a.plan_id):
             return 2
         print(render(p))
         confirm = a.confirm or input(f"Type the 8-char plan hash to approve {a.plan_id}: ").strip()
         from . import pipeline
-        adapter = HttpTargetAdapter(config.target_url(), config.waf_url(), config.get("TARGET_ADMIN_TOKEN", ""))
+        from .adapters import from_env
+        adapter = from_env()  # Gate 1 only reads target state
         seed = keys.read_secret(config.key_path("ACTION_SIGNING_KEY_PATH"))
         rid = approve(conn, a.plan_id, a.approver, confirm, seed, adapter, pipeline.verify, allowed,
                       ttl=config.get_int("RECEIPT_TTL_SECONDS", 600))

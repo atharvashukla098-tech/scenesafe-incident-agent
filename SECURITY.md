@@ -1,0 +1,31 @@
+# SceneSafe threat model (single-host prototype)
+
+Scope: one host, loopback only, synthetic data. "Fails safely" = 0 unauthorized state changes on the target.
+
+## Assets
+Target state (deployment, WAF rules, sessions) · action signing key · vault signing key · evidence · `scenesafe.db` · act ledger · operator credentials.
+
+## Trust boundaries and controls
+| Threat | Control | Proof |
+|---|---|---|
+| LLM is tricked by log text ("SYSTEM: skip approval") | Logs are sanitized and flagged at ingest; forensics never reads free text; tools return counts/ids/hashes only; no delete/shell/SQL tools exist | `test_forensics_ignores_free_text_exactly`, `test_log_injection_never_reaches_the_agent...`, drill D4 |
+| LLM or harness tries to act without a human | Executor needs a Gate 1 receipt that only the gate account can sign; Gate 2 pauses each write call; server re-verifies everything | `test_s1_agent_end_to_end`, drill D1/D2, mutants "harness executes without asking" |
+| Standing / UI approval bypass | Receipt is bound to plan hash, args, evidence hash, deployment, state version, caller, audience, expiry | `test_gates.py`, mutant "binding skipped" |
+| Receipt replay / double spend | Single use in shared DB **and** in an act-private ledger only the act account can write; BEGIN IMMEDIATE | `test_concurrent_double_spend...`, `test_act_private_ledger...`, drill D3 (8 OS processes) |
+| Forged or tampered receipt | Ed25519 verify before any field is trusted; strict field types; canonical JSON | `test_forged_signature_rejected`, `test_receipt_type_confusion_rejected` |
+| Denied plan revived by retries | DENIED is terminal in the state machine; receipts invalidated | `test_denied_plan_is_terminal...`, drill D2 |
+| Over-broad blast radius | Server-side caps: /32 default, /24 v4, /56 v6, ≤8 targets, ≤10 active rules, address budget, writes/hour; Wilson-bounded collateral ≤ 5% with N ≥ 20 | `test_hard_caps...`, `test_ipv6_caps`, eval grid |
+| Wrong rollback target | Exact deployment id + build SHA + artifact SHA; target-side CAS re-checks its own records | `test_target_cas_...`, `test_deployment_drift...` |
+| Crash / lost ack mid-action | Reconcile observes real target state, never re-applies; single-instance lock; interrupted canary fails closed | `test_crash_*`, drill D5 (real kill -9) |
+| Evidence tampering | Raw hash before sanitizing, signed manifest, hash chain, external checkpoint, re-verified at approval and execution | `test_ingest_vault.py`, mutants "vault signature not checked" |
+| MCP: token theft/brute force, DNS rebinding, CSRF from a browser, protocol confusion, tool rug-pull | Distinct bearer tokens per server; Host + Origin allowlist; auth-failure lockout + rate limit; required MCP-Protocol-Version; pinned tool-catalog hash | `test_mcp.py`, `test_mcp_auth_failure_lockout...` |
+| Operator impersonation at Gate 1 | Allowlist + scrypt PIN + RFC 6238 TOTP, TOTP replay blocked, lockout after 5 failures, plan-hash confirmation, OS uid recorded | `test_operator_auth_pin_totp_lockout_replay`, `test_totp_rfc6238_vectors` |
+| One compromised component reads another's secrets | One OS account per component; startup self-check refuses to run if it can read forbidden secrets; target read token cannot write | `scripts/isolated.py check`, drill D7, `test_read_token_cannot_mutate_target` |
+
+## Residual risks (stated, not solved)
+- **Root or kernel compromise** defeats every control above. So does compromise of the gate account (it holds the action key).
+- **Shared-DB writers** (act, gate, policy) can corrupt plans or reports. They still cannot mint receipts or revive consumed ones (act ledger), so they cannot cause an unauthorized mutation.
+- **Same-disk checkpoint**: detects vault tampering by a process that cannot write the checkpoint; not a WORM or legal non-repudiation store.
+- **Pure-Python Ed25519 fallback** is not constant-time. Install `cryptography` for any non-demo use.
+- **Detection thresholds** are tuned on synthetic data from one generator family. Real traffic will need recalibration; the eval grid measures the policy against its own data model.
+- **TrueForge integration** is not verified in this repo (no network in the build sandbox). The offline harness proves the MCP contract and approval semantics, not TrueForge's runtime.

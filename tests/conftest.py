@@ -8,6 +8,7 @@ from scenesafe.adapters import HttpTargetAdapter
 from target_shop import generator, server as shop, waf
 
 ADMIN = "test-admin-token"
+READ = "test-read-token"
 
 
 class Env:
@@ -26,13 +27,14 @@ class Env:
             keys.write_public(tmp / f"k/{n}.pub", keys.public_from_seed(seed))
         self.action_seed = keys.read_hex(tmp / "k/action.key")
         self.action_pub = keys.read_hex(tmp / "k/action.pub")
-        self.waf = waf.serve(ADMIN, 0)
+        self.waf = waf.serve(ADMIN, 0, READ)
         self.waf_url = f"http://127.0.0.1:{self.waf.server_address[1]}"
-        self.shop = shop.serve(generator.target_state_for("S1"), ADMIN, 0, self.waf_url)
+        self.shop = shop.serve(generator.target_state_for("S1"), ADMIN, 0, self.waf_url, READ)
         for s in (self.waf, self.shop):
             threading.Thread(target=s.serve_forever, daemon=True).start()
         self.shop_url = f"http://127.0.0.1:{self.shop.server_address[1]}"
         self.adapter = HttpTargetAdapter(self.shop_url, self.waf_url, ADMIN, timeout=3)
+        self.read_adapter = HttpTargetAdapter(self.shop_url, self.waf_url, READ, timeout=3)
         self.conn = db.init(config.db_path())
         self.core = ActCore(config.db_path(), self.adapter, self.action_pub, pipeline.verify,
                             canary_window_seconds=0.15, canary_probes=20, auto_canary=False)
@@ -49,12 +51,12 @@ class Env:
         self.shop.shop.s = generator.target_state_for(scenario)
         self.shop.shop.mutations = 0
         self.waf.waf.rules.clear()
-        analysis, plans = pipeline.analyze_incident(self.conn, iid, self.adapter)
+        analysis, plans = pipeline.analyze_incident(self.conn, iid, self.read_adapter)
         return iid, analysis, plans
 
     def approve(self, plan_id, approver="op1", now=None, ttl=300):
         p = self.conn.execute("SELECT plan_hash FROM plans WHERE plan_id=?", (plan_id,)).fetchone()
-        return approval_cli.approve(self.conn, plan_id, approver, p["plan_hash"][:8], self.action_seed, self.adapter,
+        return approval_cli.approve(self.conn, plan_id, approver, p["plan_hash"][:8], self.action_seed, self.read_adapter,
                                     pipeline.verify, ["op1", "op2"], now=now, ttl=ttl)
 
     def execute(self, plan_id, receipt_id, caller="executor", **over):

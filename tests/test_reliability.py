@@ -190,35 +190,60 @@ def test_mcp_malformed_params_do_not_kill_server(env, tmp_path):
     srv.shutdown(); srv.server_close()
 
 
-def test_operator_pin_scrypt_fail_closed(env, monkeypatch, tmp_path):
-    from scenesafe import approval_cli
-    monkeypatch.setenv("OPERATORS_FILE", str(tmp_path / "ops.json"))
-    assert approval_cli.verify_operator("op1", "whatever") is False            # no file -> nobody approves
-    approval_cli.set_pin("op1", "correct horse")
-    assert approval_cli.verify_operator("op1", "correct horse")
-    assert not approval_cli.verify_operator("op1", "wrong pin!!")
-    assert not approval_cli.verify_operator("op2", "correct horse")
-    assert not approval_cli.verify_operator("op1", "")
-    assert "correct horse" not in (tmp_path / "ops.json").read_text()
-    assert (tmp_path / "ops.json").stat().st_mode & 0o777 == 0o600
+def test_totp_rfc6238_vectors():
+    import base64
+    from scenesafe.operator_auth import totp
+    secret = base64.b32encode(b"12345678901234567890").decode()
+    # RFC 6238 Appendix B (SHA1), 8 digits
+    for t, want in ((59, "94287082"), (1111111109, "07081804"), (1234567890, "89005924"), (2000000000, "69279037")):
+        assert totp(secret, t, digits=8) == want
 
 
-def test_cli_approve_requires_pin(env, monkeypatch, tmp_path, capsys):
-    from scenesafe import approval_cli
+def test_operator_auth_pin_totp_lockout_replay(env, monkeypatch, tmp_path):
+    from scenesafe import operator_auth as oa
     monkeypatch.setenv("OPERATORS_FILE", str(tmp_path / "ops.json"))
-    monkeypatch.setenv("TARGET_ADMIN_TOKEN", "test-admin-token")
+    with pytest.raises(oa.AuthError):
+        oa.authenticate("op1", "whatever!!", "000000")                # nobody enrolled -> fail closed
+    with pytest.raises(oa.AuthError):
+        oa.enroll("op1", "short")
+    sec = oa.enroll("op1", "correct horse")
+    now = 1_900_000_000
+    assert oa.authenticate("op1", "correct horse", oa.totp(sec, now), now)
+    with pytest.raises(oa.AuthError, match="already used"):          # same code cannot be replayed
+        oa.authenticate("op1", "correct horse", oa.totp(sec, now), now)
+    with pytest.raises(oa.AuthError):
+        oa.authenticate("op1", "correct horse", "123456", now + 60)   # PIN alone is not enough
+    with pytest.raises(oa.AuthError):
+        oa.authenticate("op1", "wrong pin!!", oa.totp(sec, now + 90), now + 90)   # TOTP alone is not enough
+    for i in range(3):
+        with pytest.raises(oa.AuthError):
+            oa.authenticate("op1", "bad", "000000", now + 100 + i)
+    with pytest.raises(oa.AuthError, match="locked"):                 # 5 failures -> locked, even with good creds
+        oa.authenticate("op1", "correct horse", oa.totp(sec, now + 120), now + 120)
+    assert oa.authenticate("op1", "correct horse", oa.totp(sec, now + 1200), now + 1200)   # lock expires
+    raw = (tmp_path / "ops.json").read_text()
+    assert "correct horse" not in raw and (tmp_path / "ops.json").stat().st_mode & 0o777 == 0o600
+
+
+def test_cli_approve_requires_pin_and_totp(env, monkeypatch, tmp_path):
+    from scenesafe import approval_cli, operator_auth as oa
+    monkeypatch.setenv("OPERATORS_FILE", str(tmp_path / "ops.json"))
+    monkeypatch.setenv("TARGET_ADMIN_TOKEN", "")
+    monkeypatch.setenv("TARGET_READ_TOKEN", "test-read-token")
     monkeypatch.setenv("TARGET_SHOP_PORT", str(env.shop.server_address[1]))
     monkeypatch.setenv("MOCK_WAF_PORT", str(env.waf.server_address[1]))
     iid, a, plans = env.load("S1", 1)
     pid, h8 = plans[0]["plan_id"], plans[0]["plan_hash"][:8]
-    approval_cli.set_pin("op1", "correct horse")
-    monkeypatch.setenv("SCENESAFE_OPERATOR_PIN", "wrong pin!!")
+    sec = oa.enroll("op1", "correct horse")
+    monkeypatch.setenv("SCENESAFE_OPERATOR_PIN", "correct horse")
+    monkeypatch.setenv("SCENESAFE_OPERATOR_TOTP", "000000")
     assert approval_cli.main(["approve", pid, "--approver", "op1", "--confirm", h8]) == 2
     assert env.conn.execute("SELECT COUNT(*) FROM receipts").fetchone()[0] == 0
-    monkeypatch.setenv("SCENESAFE_OPERATOR_PIN", "correct horse")
+    monkeypatch.setenv("SCENESAFE_OPERATOR_TOTP", oa.totp(sec))
     assert approval_cli.main(["approve", pid, "--approver", "op1", "--confirm", h8]) == 0
-    assert env.conn.execute("SELECT COUNT(*) FROM receipts").fetchone()[0] == 1
     assert env.conn.execute("SELECT status FROM plans").fetchone()[0] == "APPROVED"
+    login = env.conn.execute("SELECT reason FROM audit WHERE tool='login'").fetchone()[0]
+    assert "os_user=" in login and "uid=" in login
 
 
 def test_loose_private_key_permissions_refused(env, tmp_path, monkeypatch):
@@ -294,3 +319,61 @@ def test_target_admin_rejects_malformed_bodies(env):
     assert raw(env.waf_url + "/admin/rules", b'{"kind":"ip_block","rule_id":"r","subject":"1.2.3.4/32","ttl_minutes":"9"}') == 400
     assert raw(env.waf_url + "/admin/rules", b"not json") == 400
     assert env.mutations() == 0
+
+
+def test_act_private_ledger_blocks_replay_even_if_shared_db_is_tampered(env):
+    iid, a, plans = env.load("S1", 1)
+    pid = plans[0]["plan_id"]
+    rid = env.approve(pid)
+    assert env.execute(pid, rid)["ok"]
+    # attacker with write access to the SHARED db tries to revive the receipt
+    env.conn.execute("DELETE FROM consumed_receipts")
+    env.conn.execute("UPDATE plans SET status='APPROVED' WHERE plan_id=?", (pid,))
+    env.conn.execute("DELETE FROM actions")
+    env.shop.shop.s["current_deployment_id"] = "dep_0042"
+    r = env.execute(pid, rid)
+    assert r["http_status"] == 403 and r["error"] == "receipt_replayed"
+    assert env.mutations() == 1
+
+
+def test_read_token_cannot_mutate_target(env):
+    from scenesafe.adapters import TargetRejected
+    iid, a, plans = env.load("S1", 1)
+    args = plans[0]["args"]
+    assert env.read_adapter.get_state()["current_deployment_id"] == "dep_0042"     # reads work
+    with pytest.raises(TargetRejected) as e:
+        env.read_adapter.rollback(args)
+    assert e.value.status == 403
+    with pytest.raises(TargetRejected):
+        env.read_adapter.apply_rule({"kind": "ip_block", "rule_id": "x", "subject": "203.0.113.7/32", "ttl_minutes": 5})
+    assert env.mutations() == 0
+
+
+def test_isolation_self_check_detects_readable_secret(tmp_path, monkeypatch):
+    from scenesafe import isolation
+    secret = tmp_path / "k"
+    secret.write_text("x")
+    monkeypatch.setenv("SCENESAFE_FORBIDDEN_READ", str(secret))
+    assert isolation.violations() == [f"can read {secret}"]
+    monkeypatch.setenv("SCENESAFE_ISOLATED", "1")
+    with pytest.raises(SystemExit) as e:
+        isolation.self_check("act")
+    assert e.value.code == 3
+
+
+def test_single_act_instance_lock(tmp_path):
+    from scenesafe.act_core import InstanceLock
+    a = InstanceLock(tmp_path / "ledger")
+    with pytest.raises(RuntimeError):
+        InstanceLock(tmp_path / "ledger")
+    a.f.close()
+    InstanceLock(tmp_path / "ledger")
+
+
+def test_startup_reconcile_of_crashed_action_keeps_its_new_canary(env):
+    iid, a, plans = env.load("S1", 1)
+    pid = plans[0]["plan_id"]
+    simulate_crash_after_consume(env, pid, env.approve(pid), apply_first=True)
+    rep = env.core.reconcile(stuck_after=0, at_startup=True)
+    assert rep["actions"][f"act_{pid}"] == "SUCCEEDED" and rep["canaries_failed"] == 0
+    assert env.conn.execute("SELECT status FROM canary WHERE incident_id=?", (iid,)).fetchone()[0] == "REMEDIATED_PENDING_CANARY"

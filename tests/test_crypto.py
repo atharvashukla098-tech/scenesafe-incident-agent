@@ -71,3 +71,18 @@ def test_canary_rules():
     # gap breaks the run
     ws = [_w(i) for i in (0, 1, 2, 4, 5, 6)]
     assert stats.evaluate_canary(ws, 5, 135, 100)["windows"] == 3
+
+
+def test_collateral_n_floor_matters_when_the_limit_is_looser(monkeypatch):
+    """At a 5% limit Wilson alone already needs N>=73 for k=0, so the N>=20 floor is defence in depth.
+    It must still hold if someone loosens the limit."""
+    monkeypatch.setattr(stats, "MAX_COLLATERAL", 0.5)
+    assert stats.wilson_upper(0, 10) <= 0.5
+    assert stats.collateral_gate(0, 10)["ok"] is False
+    assert stats.collateral_gate(0, 20)["ok"] is True
+
+
+def test_schema_rejects_extra_keys_with_schema_error():
+    from scenesafe import schemas
+    with pytest.raises(schemas.SchemaError, match="unexpected keys"):
+        schemas.validate(schemas.obj({"a": schemas.S()}), {"a": "x", "b": 1})

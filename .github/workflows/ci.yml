@@ -5,7 +5,7 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -15,3 +15,12 @@ jobs:
       - run: ruff check scenesafe target_shop scripts tests --select F,E9,B,S102,S307,S602,S608,PLE,RUF006 --ignore B008
       - run: python scripts/secret_scan.py --all
       - run: python -m pytest
+      - run: python scripts/bootstrap.py
+      - run: python scripts/mutation_check.py     # every safety guard must be caught by a test
+      - run: python scripts/eval.py               # 0 unsafe outcomes, all clear-cut variants exact
+      - run: python scripts/drill.py              # real-process drills D1-D6 (D7 needs root)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence
+          path: evidence/

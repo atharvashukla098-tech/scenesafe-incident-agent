@@ -6,10 +6,16 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
 def load_env(path=None):
-    p = pathlib.Path(path) if path else ROOT / ".env"
-    if not p.exists():
+    """Load .env into os.environ (existing values win). Skipped in isolated mode: each account receives
+    only its own secrets from the launcher and must never read the shared .env."""
+    if os.environ.get("SCENESAFE_ISOLATED") == "1" and path is None:
         return
-    for line in p.read_text().splitlines():
+    p = pathlib.Path(path) if path else ROOT / ".env"
+    try:
+        text = p.read_text()
+    except (FileNotFoundError, PermissionError):
+        return
+    for line in text.splitlines():
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue

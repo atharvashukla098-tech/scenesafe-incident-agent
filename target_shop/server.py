@@ -13,10 +13,11 @@ from scenesafe.httpserver import QuietServer
 
 
 class ShopState:
-    def __init__(self, state, admin_token, waf_url=None):
+    def __init__(self, state, admin_token, waf_url=None, read_token=""):
         self.lock = threading.Lock()
         self.s = state
         self.token = admin_token
+        self.read_token = read_token
         self.waf_url = waf_url
         self.mutations = 0
         self.idem = {}
@@ -46,7 +47,8 @@ class ShopState:
         if not self.waf_url:
             return []
         try:
-            req = urllib.request.Request(self.waf_url + "/admin/rules", headers={"Authorization": f"Bearer {self.token}"})
+            req = urllib.request.Request(self.waf_url + "/admin/rules",
+                                         headers={"Authorization": f"Bearer {self.read_token or self.token}"})
             with urllib.request.urlopen(req, timeout=2) as r:
                 return json.loads(r.read())["rules"]
         except Exception:  # noqa: BLE001
@@ -69,12 +71,16 @@ def make_handler(st: ShopState):
             self.end_headers()
             self.wfile.write(b)
 
-        def _auth(self):
+        def _auth(self, write=False):
+            """Admin token: read+write. Read token: GET only (policy service, Gate 1, health checks)."""
             tok = self.headers.get("Authorization", "")
-            if not tok.startswith("Bearer ") or not hmac.compare_digest(tok[7:].encode(), st.token.encode()):
-                self._send(401, {"error": "unauthorized"})
-                return False
-            return True
+            given = tok[7:].encode() if tok.startswith("Bearer ") else b""
+            ok_admin = bool(st.token) and hmac.compare_digest(given, st.token.encode())
+            ok_read = bool(st.read_token) and hmac.compare_digest(given, st.read_token.encode())
+            if ok_admin or (ok_read and not write):
+                return True
+            self._send(403 if ok_read else 401, {"error": "forbidden" if ok_read else "unauthorized"})
+            return False
 
         def _body(self):
             n = int(self.headers.get("Content-Length", 0))
@@ -106,7 +112,7 @@ def make_handler(st: ShopState):
             self._send(404, {"error": "not_found"})
 
         def do_POST(self):
-            if not self._auth():
+            if not self._auth(write=True):
                 return
             try:
                 body = self._body()
@@ -143,6 +149,12 @@ def make_handler(st: ShopState):
                         self.close_connection = True
                         self.connection.close()  # applied, but no response is ever sent
                         return
+                    delay = st.fault == "delay_ack_once"
+                    if delay:
+                        st.fault = "none"
+                if delay:  # applied; the reply arrives late (lets a drill kill the caller mid-flight)
+                    import time
+                    time.sleep(6)
                 return self._send(200, st.idem[key])
             if self.path == "/admin/revoke_sessions":
                 with st.lock:
@@ -159,8 +171,8 @@ def make_handler(st: ShopState):
     return H
 
 
-def serve(state, admin_token, port, waf_url=None):
-    st = ShopState(state, admin_token, waf_url)
+def serve(state, admin_token, port, waf_url=None, read_token=""):
+    st = ShopState(state, admin_token, waf_url, read_token)
     srv = QuietServer(("127.0.0.1", port), make_handler(st))
     srv.daemon_threads = True
     srv.shop = st
@@ -174,6 +186,9 @@ if __name__ == "__main__":
     config.load_env()
     scenario = sys.argv[1] if len(sys.argv) > 1 else "S1"
     port = config.get_int("TARGET_SHOP_PORT", 8101)
-    s = serve(target_state_for(scenario), config.get("TARGET_ADMIN_TOKEN", ""), port, config.waf_url())
+    from scenesafe import isolation
+    isolation.self_check("shop")
+    s = serve(target_state_for(scenario), config.get("TARGET_ADMIN_TOKEN", ""), port, config.waf_url(),
+              config.get("TARGET_READ_TOKEN", ""))
     print(f"target-shop[{scenario}] on 127.0.0.1:{port}", flush=True)
     s.serve_forever()

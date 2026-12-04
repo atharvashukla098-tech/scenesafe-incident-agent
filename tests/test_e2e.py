@@ -125,3 +125,23 @@ def test_report_counts_rejections(env):
     env.execute(pid, rid)   # replay -> 403
     rep = report.build(env.conn, iid)
     assert rep["rejections"] == {"receipt_replayed": 1}
+
+
+def test_judge_report_explains_why_for_each_outcome(env):
+    iid, a, plans = env.load("S4", 1)
+    md = report.to_markdown(report.build(env.conn, iid))
+    assert "Nothing runs until a human approves" in md
+    assert "BUG: 5xx on /checkout went from" in md and "ATTACK:" in md and "Rejected alternative:" in md
+    for p in plans:
+        env.execute(p["plan_id"], env.approve(p["plan_id"]))
+    env.core._maybe_start_canary(env.conn, iid)
+    run_canary(env, iid)
+    md = report.to_markdown(report.build(env.conn, iid))
+    assert "fresh probes confirm recovery" in md and "op1 approved" in md and len(md.split()) < 500
+    i6, _, _ = env.load("S6", 1)
+    assert "did not act: the evidence was insufficient" in report.to_markdown(report.build(env.conn, i6))
+    ib, _, _ = env.load("S6B", 1)
+    md = report.to_markdown(report.build(env.conn, ib))
+    assert "escalated to a human" in md and "ATTACK (distributed)" in md
+    i3, _, _ = env.load("S3", 1)
+    assert "real customers' apps, not attackers" in report.to_markdown(report.build(env.conn, i3))

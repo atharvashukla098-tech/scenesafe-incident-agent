@@ -63,9 +63,14 @@ def build_ro_app(db_path, verify_evidence, vault_dir, tokens, port, manifest_pat
         return {"ok": r is not None, "canary": (r or {}).get("canary"), "state": (r or {}).get("state")}
 
     def get_report(a, c):
+        """Markdown (what a human reads) + the safety numbers. Kept under the model's tool-output budget."""
         with ro() as conn:
             r = report_mod.build(conn, a["incident_id"])
-        return {"ok": r is not None, "report": r, "markdown": report_mod.to_markdown(r)}
+        if r is None:
+            return {"ok": False, "error": "unknown_incident"}
+        keep = ("state", "causes", "evidence_status", "receipts_issued", "receipts_consumed", "actions_executed",
+                "state_changes_without_valid_receipt", "rejections", "canary", "abstained")
+        return {"ok": True, "report": {k: r[k] for k in keep}, "markdown": report_mod.to_markdown(r)}
 
     inc_schema = obj({"incident_id": INC})
     tools = [
@@ -87,6 +92,8 @@ def build_ro_app(db_path, verify_evidence, vault_dir, tokens, port, manifest_pat
 def main():
     config.load_env()
     from . import pipeline
+    from . import isolation
+    isolation.self_check("ro")
     port = config.get_int("SCENESAFE_RO_PORT", 8201)
     app = build_ro_app(config.db_path(), pipeline.verify, config.vault_dir(),
                        {config.get("SCENESAFE_RO_TOKEN", ""): "commander"}, port,

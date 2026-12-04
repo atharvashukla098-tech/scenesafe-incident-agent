@@ -34,3 +34,17 @@ Do not add `-sdk`, `-ui`, `-core` as direct deps unless code imports them. Label
 Bearer 401, forged Host/Origin 403, initialize without version header OK and later POSTs rejected,
 catalog-drift fail-closed, strict schemas, receipt forgery/tamper/expiry/replay/double-spend, DENIED terminal,
 hard caps, CAS rollback with real ack loss, canary math, vault tamper detection.
+
+## Mapping the offline harness to TrueForge (so the swap is mechanical)
+| Harness (`scenesafe/agent/harness.py`) | TrueForge equivalent to configure |
+|---|---|
+| `commander_scripted` / `commander_llm`, attached to `scenesafe-ro` only | Commander agent, MCP server `scenesafe-ro` only, skill `evidence-first` |
+| `_ops_subagent`, `_security_subagent`, `MAX_PARALLEL_SUB_AGENTS=2` | native read-only sub-agents with `scenesafe-ro` only |
+| `approve_cb` before every write tool call | per-call `tool.approval_required` -> one-time `user.tool_approval` |
+| on denial: `deny_plan` once, then stop | denial handler; `iteration_limit` stops retries |
+| `TOOL_OUTPUT_LIMIT = 4000` chars | truncation threshold / preview settings |
+| `ITERATION_LIMIT = 12` | `iteration_limit` |
+| `usage` from provider response | Metrics tab / turn events |
+
+If TrueForge cannot be made to work on the day, the harness is the honest fallback for the demo: label it
+"offline harness over the same MCP servers", never "TrueForge".

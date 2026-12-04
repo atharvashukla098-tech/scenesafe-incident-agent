@@ -8,8 +8,8 @@ from scenesafe.httpserver import QuietServer
 
 
 class WafState:
-    def __init__(self, admin_token):
-        self.token, self.lock = admin_token, threading.Lock()
+    def __init__(self, admin_token, read_token=""):
+        self.token, self.read_token, self.lock = admin_token, read_token, threading.Lock()
         self.rules, self.mutations, self.fault = {}, 0, "none"
 
     def active(self, now=None):
@@ -34,12 +34,16 @@ def make_handler(st):
             self.end_headers()
             self.wfile.write(b)
 
-        def _auth(self):
+        def _auth(self, write=False):
+            """Admin token: read+write. Read token: GET only (policy service, Gate 1, health checks)."""
             tok = self.headers.get("Authorization", "")
-            if not tok.startswith("Bearer ") or not hmac.compare_digest(tok[7:].encode(), st.token.encode()):
-                self._send(401, {"error": "unauthorized"})
-                return False
-            return True
+            given = tok[7:].encode() if tok.startswith("Bearer ") else b""
+            ok_admin = bool(st.token) and hmac.compare_digest(given, st.token.encode())
+            ok_read = bool(st.read_token) and hmac.compare_digest(given, st.read_token.encode())
+            if ok_admin or (ok_read and not write):
+                return True
+            self._send(403 if ok_read else 401, {"error": "forbidden" if ok_read else "unauthorized"})
+            return False
 
         def do_GET(self):
             if not self._auth():
@@ -51,7 +55,7 @@ def make_handler(st):
             self._send(404, {"error": "not_found"})
 
         def do_POST(self):
-            if not self._auth():
+            if not self._auth(write=True):
                 return
             try:
                 n = int(self.headers.get("Content-Length", 0))
@@ -100,8 +104,8 @@ def make_handler(st):
     return H
 
 
-def serve(admin_token, port):
-    st = WafState(admin_token)
+def serve(admin_token, port, read_token=""):
+    st = WafState(admin_token, read_token)
     srv = QuietServer(("127.0.0.1", port), make_handler(st))
     srv.daemon_threads = True
     srv.waf = st
@@ -112,6 +116,8 @@ if __name__ == "__main__":
     from scenesafe import config
     config.load_env()
     port = config.get_int("MOCK_WAF_PORT", 8102)
-    s = serve(config.get("TARGET_ADMIN_TOKEN", ""), port)
+    from scenesafe import isolation
+    isolation.self_check("waf")
+    s = serve(config.get("TARGET_ADMIN_TOKEN", ""), port, config.get("TARGET_READ_TOKEN", ""))
     print(f"mock-waf on 127.0.0.1:{port}", flush=True)
     s.serve_forever()

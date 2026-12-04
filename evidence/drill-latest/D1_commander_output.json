@@ -1,0 +1,41 @@
+{
+  "incident_id": "inc_5c94d8",
+  "causes": [
+    "BUG"
+  ],
+  "evidence_status": "SUFFICIENT",
+  "evidence_ids": [
+    "L4983",
+    "L5003",
+    "L5007",
+    "L5013",
+    "L5020",
+    "L5029"
+  ],
+  "contradictions": [],
+  "recommended_actions": [
+    {
+      "plan_id": "plan_5c94d8_1",
+      "action_type": "rollback_deploy",
+      "plan_hash8": "3290f52d",
+      "collateral": "0/160",
+      "why_option_a_over_b": "Option B block error-source IPs rejected: would deny 158/160 valid sessions (Wilson95 upper 9966bp > 500bp)."
+    }
+  ],
+  "escalations": [],
+  "integrity_warnings": {
+    "records_flagged_UNTRUSTED_LOG_CONTENT_FLAGGED": 0
+  },
+  "sub_agents": [
+    {
+      "agent": "ops",
+      "labels": [
+        "BUG"
+      ]
+    },
+    {
+      "agent": "security",
+      "labels": []
+    }
+  ]
+}

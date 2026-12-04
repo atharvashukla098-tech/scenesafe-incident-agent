@@ -95,7 +95,8 @@ def test_malformed_requests(servers):
 def test_strict_schemas_reject_extra_and_bad_args(servers):
     ro, act, _ = servers
     call = lambda name, args: {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": name, "arguments": args}}
-    assert "error" in post(ro, call("get_plan", {"plan_id": "plan_abc", "extra": 1}), RO_TOK, PV)[1]
+    err = post(ro, call("get_plan", {"plan_id": "plan_abc", "extra": 1}), RO_TOK, PV)[1]["error"]
+    assert err["code"] == -32602 and "unexpected keys ['extra']" in err["message"]
     assert "error" in post(ro, call("get_plan", {"plan_id": "'; DROP TABLE plans;--"}), RO_TOK, PV)[1]
     assert "error" in post(ro, call("get_analysis", {"incident_id": "../../etc/passwd"}), RO_TOK, PV)[1]
     assert "error" in post(act, call("execute_plan", {"plan_id": "plan_abc", "receipt_id": "rcpt_" + "a" * 24,

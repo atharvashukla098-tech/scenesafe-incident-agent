@@ -10,7 +10,7 @@ import json
 import sys
 
 from . import config, db, keys, pipeline, report
-from .adapters import HttpTargetAdapter
+from .adapters import from_env
 
 
 def main(argv=None):
@@ -27,7 +27,7 @@ def main(argv=None):
             print(f"backup written to {argv[1]}")
             return 0
         from .act_core import ActCore
-        adapter = HttpTargetAdapter(config.target_url(), config.waf_url(), config.get("TARGET_ADMIN_TOKEN", ""))
+        adapter = from_env()   # read-only: reconcile only observes, never writes
         core = ActCore(config.db_path(), adapter, b"\0" * 32, pipeline.verify, auto_canary=False)
         print(json.dumps(core.reconcile(stuck_after=0, start_canary=False), indent=2))
         return 0
@@ -45,7 +45,7 @@ def main(argv=None):
         return 0 if v["ok"] else 1
     conn = db.init(config.db_path())
     if cmd == "analyze":
-        adapter = HttpTargetAdapter(config.target_url(), config.waf_url(), config.get("TARGET_ADMIN_TOKEN", ""))
+        adapter = from_env()
         analysis, plans = pipeline.analyze_incident(conn, iid, adapter)
         print(json.dumps({"incident_id": iid, "evidence_status": analysis["evidence_status"],
                           "causes": [c["label"] for c in analysis["causes"]],

@@ -28,6 +28,13 @@ class TargetAdapter:  # interface
     def mutation_count(self): raise NotImplementedError
 
 
+def from_env(write=False):
+    """Only scenesafe-act should be built with write=True (TARGET_ADMIN_TOKEN). Everyone else gets the read token."""
+    from . import config
+    tok = config.get("TARGET_ADMIN_TOKEN", "") if write else (config.get("TARGET_READ_TOKEN") or config.get("TARGET_ADMIN_TOKEN", ""))
+    return HttpTargetAdapter(config.target_url(), config.waf_url(), tok)
+
+
 class HttpTargetAdapter(TargetAdapter):
     def __init__(self, target_url, waf_url, admin_token, timeout=3):
         self.t, self.w, self.tok, self.timeout = target_url.rstrip("/"), waf_url.rstrip("/"), admin_token, timeout

@@ -30,10 +30,28 @@ class Reject(Exception):
         self.status, self.code = status, code
 
 
+class InstanceLock:
+    """Exactly one scenesafe-act per ledger. Makes startup reconcile safe: nothing else can be mid-execution."""
+    def __init__(self, ledger_path):
+        import fcntl
+        self.f = open(str(ledger_path) + ".lock", "a+")
+        try:
+            fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("another scenesafe-act instance holds the ledger lock") from None
+
+
 class ActCore:
     def __init__(self, db_path, adapter, action_pub: bytes, verify_evidence, canary_window_seconds=5,
-                 canary_probes=20, clock=db.now, auto_canary=True):
+                 canary_probes=20, clock=db.now, auto_canary=True, ledger_path=None):
         self.db_path, self.adapter, self.pub = db_path, adapter, action_pub
+        # Act-private single-use ledger: writable only by the act OS account. Even a process that can write the
+        # shared scenesafe.db cannot revive a consumed receipt by deleting rows there.
+        self.ledger_path = ledger_path or (str(db_path) + ".act_ledger")
+        lc = db.connect(self.ledger_path)
+        lc.execute("CREATE TABLE IF NOT EXISTS used(receipt_id TEXT PRIMARY KEY, nonce TEXT UNIQUE, "
+                   "ts INTEGER NOT NULL, reason TEXT NOT NULL)")
+        lc.close()
         self.verify_evidence = verify_evidence
         self.window_s, self.probes = canary_window_seconds, canary_probes
         self.clock, self.auto_canary = clock, auto_canary
@@ -65,6 +83,10 @@ class ActCore:
                     db.set_plan_status(conn, plan_id, "DENIED")
                 for r in conn.execute("SELECT receipt_id FROM receipts WHERE plan_id=?", (plan_id,)).fetchall():
                     conn.execute("INSERT OR IGNORE INTO consumed_receipts VALUES(?,?,?)", (r["receipt_id"], self.clock(), "plan_denied"))
+                    try:
+                        self._ledger_consume(r["receipt_id"], "denied:" + r["receipt_id"], self.clock(), "plan_denied")
+                    except Reject:
+                        pass
             db.audit(conn, "act", "deny_plan", caller, "ALLOWED", "terminal DENIED; receipts invalidated", plan_id)
             return {"ok": True, "plan_id": plan_id, "status": "DENIED", "state_changed": False}
         except Reject as r:
@@ -94,6 +116,15 @@ class ActCore:
         now = self.clock()
         report = {"actions": {}, "leases_expired": 0, "leases_release_failed": 0, "canaries_failed": 0}
         try:
+            if at_startup:  # FIRST: no canary thread can be alive in a freshly started process
+                v = json.dumps({"status": "CANARY_FAILED", "reason": "interrupted_by_restart", "probes": 0,
+                                "err5xx": 0, "checkout_ok": 0, "windows": 0})
+                for c in conn.execute("SELECT incident_id FROM canary WHERE status='REMEDIATED_PENDING_CANARY'").fetchall():
+                    with db.tx(conn):
+                        conn.execute("UPDATE canary SET status='CANARY_FAILED', verdict_json=? WHERE incident_id=?",
+                                     (v, c["incident_id"]))
+                        conn.execute("UPDATE incidents SET state='CANARY_FAILED' WHERE incident_id=?", (c["incident_id"],))
+                    report["canaries_failed"] += 1
             rows = conn.execute("SELECT a.action_id, a.plan_id, a.status FROM actions a WHERE a.status IN "
                                 "('EXECUTING','UNKNOWN_RECONCILING') AND a.updated_at<=?", (now - stuck_after,)).fetchall()
             for a in rows:
@@ -119,15 +150,6 @@ class ActCore:
                 if verdict == "SUCCEEDED" and start_canary:
                     self._maybe_start_canary(conn, plan["incident_id"])
             report["leases_expired"], report["leases_release_failed"] = self._release_expired(conn, now)
-            if at_startup:  # no canary thread can be alive in a freshly started process
-                v = json.dumps({"status": "CANARY_FAILED", "reason": "interrupted_by_restart", "probes": 0,
-                                "err5xx": 0, "checkout_ok": 0, "windows": 0})
-                for c in conn.execute("SELECT incident_id FROM canary WHERE status='REMEDIATED_PENDING_CANARY'").fetchall():
-                    with db.tx(conn):
-                        conn.execute("UPDATE canary SET status='CANARY_FAILED', verdict_json=? WHERE incident_id=?",
-                                     (v, c["incident_id"]))
-                        conn.execute("UPDATE incidents SET state='CANARY_FAILED' WHERE incident_id=?", (c["incident_id"],))
-                    report["canaries_failed"] += 1
             db.audit(conn, "act", "reconcile", None, "ALLOWED", json.dumps(report, sort_keys=True))
             return report
         finally:
@@ -193,7 +215,8 @@ class ActCore:
             raise Reject(403, f"receipt_{e.code}") from None
         if rc["receipt_id"] != receipt_id:
             raise Reject(403, "receipt_id_mismatch")
-        if conn.execute("SELECT 1 FROM consumed_receipts WHERE receipt_id=?", (receipt_id,)).fetchone():
+        if conn.execute("SELECT 1 FROM consumed_receipts WHERE receipt_id=?", (receipt_id,)).fetchone() \
+                or self._ledger_has(receipt_id, rc["nonce"]):
             raise Reject(403, "receipt_replayed")
         args = json.loads(plan["args_json"])
         inc = conn.execute("SELECT state_version FROM incidents WHERE incident_id=?", (plan["incident_id"],)).fetchone()
@@ -235,6 +258,7 @@ class ActCore:
             cur = conn.execute("SELECT status FROM plans WHERE plan_id=?", (plan_id,)).fetchone()["status"]
             if cur != "APPROVED":
                 raise Reject(403 if cur == "DENIED" else 409, "plan_denied" if cur == "DENIED" else f"plan_not_executable:{cur}")
+            self._ledger_consume(receipt_id, rc["nonce"], now, "executed")   # fails closed on any replay
             conn.execute("INSERT INTO consumed_receipts VALUES(?,?,?)", (receipt_id, now, "executed"))
             db.set_plan_status(conn, plan_id, "EXECUTING")
             action_id = f"act_{plan_id}"
@@ -252,6 +276,23 @@ class ActCore:
             self._maybe_start_canary(conn, plan["incident_id"])
         return {"ok": status == "SUCCEEDED", "http_status": 200, "status": plan_status, "action_id": action_id,
                 "detail": detail, "state_changed": status in ("SUCCEEDED", "PARTIAL")}
+
+    def _ledger_has(self, receipt_id, nonce):
+        lc = db.connect(self.ledger_path)
+        try:
+            return lc.execute("SELECT 1 FROM used WHERE receipt_id=? OR nonce=?", (receipt_id, nonce)).fetchone() is not None
+        finally:
+            lc.close()
+
+    def _ledger_consume(self, receipt_id, nonce, now, reason):
+        import sqlite3
+        lc = db.connect(self.ledger_path)
+        try:
+            lc.execute("INSERT INTO used VALUES(?,?,?,?)", (receipt_id, nonce, now, reason))
+        except sqlite3.IntegrityError:
+            raise Reject(403, "receipt_replayed") from None
+        finally:
+            lc.close()
 
     def _check_caps(self, conn, action_type, args, now):
         n_writes = conn.execute("SELECT COUNT(*) c FROM actions WHERE created_at>?", (now - 3600,)).fetchone()["c"]

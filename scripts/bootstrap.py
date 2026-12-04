@@ -10,6 +10,9 @@ sys.path.insert(0, str(ROOT))
 from scenesafe import keys  # noqa: E402
 
 
+TOKENS = ("SCENESAFE_RO_TOKEN", "SCENESAFE_ACT_TOKEN", "TARGET_ADMIN_TOKEN", "TARGET_READ_TOKEN")
+
+
 def make_key(name):
     priv, pub = ROOT / "keys" / f"{name}_ed25519.key", ROOT / "keys" / f"{name}_ed25519.pub"
     if priv.exists():
@@ -27,13 +30,20 @@ def main():
     make_key("action")
     env = ROOT / ".env"
     if env.exists():
-        print("keep   .env")
+        have = {l.split("=", 1)[0] for l in env.read_text().splitlines() if "=" in l}
+        add = [k for k in TOKENS if k not in have]
+        if add:
+            with open(env, "a") as f:
+                f.write("".join(f"{k}={secrets.token_urlsafe(32)}\n" for k in add))
+            print(f"update .env: added {', '.join(add)}")
+        else:
+            print("keep   .env")
         return
     ex = (ROOT / ".env.example").read_text().splitlines()
     out = []
     for line in ex:
         k = line.split("=", 1)[0]
-        if k in ("SCENESAFE_RO_TOKEN", "SCENESAFE_ACT_TOKEN", "TARGET_ADMIN_TOKEN"):
+        if k in TOKENS:
             line = f"{k}={secrets.token_urlsafe(32)}"
         out.append(line)
     fd = os.open(env, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
