@@ -1,0 +1,32 @@
+# secrets
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.token
+secrets/
+keys/
+
+# databases and runtime state
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# synthetic data and vault artifacts (regenerate with `make seed`)
+incidents/
+vault/
+checkpoints/
+
+# raw captures that may contain credentials until sanitized
+captures/raw/
+
+# build / deps
+node_modules/
+__pycache__/
+.pytest_cache/
+.venv/
+*.pyc
+data/

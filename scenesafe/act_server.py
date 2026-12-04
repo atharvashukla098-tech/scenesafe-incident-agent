@@ -1,0 +1,53 @@
+"""scenesafe-act: the only write-capable MCP server. Public action key + bearer verifier only.
+Attach it to exactly one agent (the Executor), never to an agent that spawns sub-agents."""
+import sys
+
+from . import config, keys
+from .act_core import ActCore
+from .adapters import HttpTargetAdapter
+from .mcp_http import McpApp, Tool
+from .schemas import obj, S
+
+PLAN = S(r"^plan_[a-z0-9_]{3,48}$")
+RCPT = S(r"^rcpt_[a-f0-9]{16,32}$")
+
+
+def build_act_app(core: ActCore, tokens, port, manifest_path):
+    tools = [
+        Tool("describe_plan", "Read-only: show a plan's action type, typed args and short hash before executing.",
+             obj({"plan_id": PLAN}), lambda a, c: core.describe_plan(a["plan_id"]), True),
+        Tool("execute_plan",
+             "WRITE. Execute one human-approved ActionPlan. Requires the Gate 1 receipt_id; the server verifies the "
+             "Ed25519 receipt, single use, hard caps and target CAS. Fails closed with 403 otherwise.",
+             obj({"plan_id": PLAN, "receipt_id": RCPT,
+                  "action_type": S(enum=["rollback_deploy", "block_ip_cidr", "revoke_sessions", "enable_adaptive_rate_limit"]),
+                  "plan_hash8": S("^[a-f0-9]{8}$")}),
+             lambda a, c: core.execute_plan(a["plan_id"], a["receipt_id"], a["action_type"], a["plan_hash8"], c), False),
+        Tool("deny_plan",
+             "WRITE (safe direction only). Record that the human denied this plan: sets it to terminal DENIED and "
+             "invalidates its receipts. Cannot approve or execute anything.",
+             obj({"plan_id": PLAN}), lambda a, c: core.deny_plan(a["plan_id"], c), False),
+    ]
+    return McpApp("scenesafe-act", tools, tokens, port, manifest_path)
+
+
+def main():
+    config.load_env()
+    from . import pipeline
+    port = config.get_int("SCENESAFE_ACT_PORT", 8202)
+    adapter = HttpTargetAdapter(config.target_url(), config.waf_url(), config.get("TARGET_ADMIN_TOKEN", ""))
+    pub = keys.read_hex(config.key_path("ACTION_PUBLIC_KEY_PATH"))
+    core = ActCore(config.db_path(), adapter, pub, pipeline.verify,
+                   canary_window_seconds=float(config.get("CANARY_WINDOW_SECONDS", "5")),
+                   canary_probes=config.get_int("CANARY_PROBES_PER_WINDOW", 20))
+    app = build_act_app(core, {config.get("SCENESAFE_ACT_TOKEN", ""): "executor"}, port,
+                        config.ROOT / "manifests" / "catalog_act.sha256")
+    if not app.catalog_ok():
+        print("catalog manifest mismatch; refusing tools until scripts/update_manifest.py is reviewed and run", file=sys.stderr)
+    srv = app.serve()
+    print(f"scenesafe-act on 127.0.0.1:{port}", flush=True)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,5 @@
+# Runtime needs only the Python standard library.
+# Optional: faster, constant-time Ed25519 (otherwise a pure-Python RFC 8032 fallback is used).
+cryptography>=42
+pytest>=8
+# TODO (networked machine): pip-compile --generate-hashes requirements.in > requirements.txt

@@ -1,0 +1,98 @@
+"""Independent mock WAF (separate process). Rules are leased with a TTL and can fault-inject."""
+import hmac
+import json
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+class WafState:
+    def __init__(self, admin_token):
+        self.token, self.lock = admin_token, threading.Lock()
+        self.rules, self.mutations, self.fault = {}, 0, "none"
+
+    def active(self, now=None):
+        now = now or time.time()
+        return [r for r in self.rules.values() if r["expires_at"] > now]
+
+
+def make_handler(st):
+    class H(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.0"
+
+        def log_message(self, *a):
+            pass
+
+        def _send(self, code, obj):
+            b = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def _auth(self):
+            tok = self.headers.get("Authorization", "")
+            if not tok.startswith("Bearer ") or not hmac.compare_digest(tok[7:].encode(), st.token.encode()):
+                self._send(401, {"error": "unauthorized"})
+                return False
+            return True
+
+        def do_GET(self):
+            if not self._auth():
+                return
+            if self.path == "/admin/rules":
+                return self._send(200, {"rules": st.active()})
+            if self.path == "/admin/state":
+                return self._send(200, {"mutation_count": st.mutations, "fault": st.fault, "active": len(st.active())})
+            self._send(404, {"error": "not_found"})
+
+        def do_POST(self):
+            if not self._auth():
+                return
+            n = int(self.headers.get("Content-Length", 0))
+            try:
+                body = json.loads(self.rfile.read(n) or b"{}")
+            except json.JSONDecodeError:
+                return self._send(400, {"error": "bad_json"})
+            if self.path == "/admin/fault":
+                st.fault = body.get("mode", "none")
+                return self._send(200, {"fault": st.fault})
+            if self.path == "/admin/reset":
+                with st.lock:
+                    st.rules, st.mutations, st.fault = {}, 0, "none"
+                return self._send(200, {"ok": True})
+            if self.path == "/admin/rules":
+                if body.get("kind") not in ("ip_block", "rate_limit") or not body.get("rule_id"):
+                    return self._send(400, {"error": "bad_rule"})
+                with st.lock:
+                    rid = body["rule_id"]
+                    if rid not in st.rules:  # idempotent on rule_id
+                        st.rules[rid] = {**body, "expires_at": time.time() + int(body.get("ttl_minutes", 1)) * 60}
+                        st.mutations += 1
+                    if st.fault == "drop_ack_once":
+                        st.fault = "none"
+                        self.close_connection = True
+                        self.connection.close()
+                        return
+                return self._send(200, {"ok": True, "rule_id": rid})
+            self._send(404, {"error": "not_found"})
+
+    return H
+
+
+def serve(admin_token, port):
+    st = WafState(admin_token)
+    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(st))
+    srv.daemon_threads = True
+    srv.waf = st
+    return srv
+
+
+if __name__ == "__main__":
+    from scenesafe import config
+    config.load_env()
+    port = config.get_int("MOCK_WAF_PORT", 8102)
+    s = serve(config.get("TARGET_ADMIN_TOKEN", ""), port)
+    print(f"mock-waf on 127.0.0.1:{port}", flush=True)
+    s.serve_forever()
