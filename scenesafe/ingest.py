@@ -235,7 +235,7 @@ def ingest(incident_id, evidence_root, vault_root, checkpoint_root, vault_seed, 
             try:
                 text = line.decode("utf-8", errors="strict")
             except UnicodeDecodeError:
-                raise Rejected("INVALID_UTF8")
+                raise Rejected("INVALID_UTF8") from None
             if not text.strip():
                 continue
 
@@ -249,7 +249,7 @@ def ingest(incident_id, evidence_root, vault_root, checkpoint_root, vault_seed, 
                 msg = str(e)
                 reason = ("DUPLICATE_KEY" if "duplicate" in msg else "DEPTH_BOMB" if "nesting" in msg
                           else "MALFORMED_JSON")
-                raise Rejected(reason)
+                raise Rejected(reason) from None
             ctx = _Ctx(tlog)
             rec = adapter.normalize(obj, ctx)
             rec["_line"] = lineno

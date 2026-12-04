@@ -1,6 +1,5 @@
 """scenesafe.db: SQLite (WAL, synchronous=FULL, FK ON). Separate from TrueForge's own DB."""
 import contextlib
-import os
 import pathlib
 import sqlite3
 import time

@@ -136,7 +136,7 @@ def analyze(records, trusted_proxies):
         if h.get("idem_key") and h.get("session_id") in legit and (_is_err(h) or h["status"] == 429):
             groups[(h["session_id"], h["idem_key"])].append(h)
     stormers = {}
-    for (s, k), hs in groups.items():
+    for (s, _k), hs in groups.items():
         if len(hs) >= STORM_MIN_REPEATS and max(x["ts"] for x in hs) - min(x["ts"] for x in hs) <= 120:
             stormers[s] = hs
     if len(stormers) >= STORM_MIN_SESSIONS:

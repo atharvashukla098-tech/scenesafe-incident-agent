@@ -17,6 +17,26 @@ from .canon import canonical, loads_strict, CanonError, sha256_hex
 from .schemas import validate, SchemaError
 
 MAX_BODY = 65536
+RATE_PER_MIN = 240          # per authenticated caller
+AUTH_FAIL_LIMIT = 10        # failed auths per client address per minute before lockout
+
+
+class _Window:
+    """Fixed one-minute counters (thread-safe)."""
+    def __init__(self):
+        self.lock, self.bucket, self.counts = threading.Lock(), None, {}
+
+    def hit(self, key, now):
+        b = int(now // 60)
+        with self.lock:
+            if b != self.bucket:
+                self.bucket, self.counts = b, {}
+            self.counts[key] = self.counts.get(key, 0) + 1
+            return self.counts[key]
+
+    def get(self, key, now):
+        with self.lock:
+            return self.counts.get(key, 0) if int(now // 60) == self.bucket else 0
 
 
 class Tool:
@@ -50,6 +70,7 @@ class McpApp:
         self.allowed_origins = set(allowed_origins)
         self.supported = tuple(supported or config.SUPPORTED_MCP_VERSIONS)
         self.server = None
+        self.rate, self.fails = _Window(), _Window()
 
     # --- security helpers
     def caller_for(self, header):
@@ -138,9 +159,16 @@ class McpApp:
                 origin = self.headers.get("Origin")
                 if origin is not None and origin not in app.allowed_origins:
                     return self._send(403, {"error": "forbidden_origin"})
+                import time as _t
+                now, client = _t.time(), self.client_address[0]
+                if app.fails.get(client, now) >= AUTH_FAIL_LIMIT:
+                    return self._send(429, {"error": "too_many_auth_failures"}, {"Retry-After": "60"})
                 caller = app.caller_for(self.headers.get("Authorization", ""))
                 if caller is None:
+                    app.fails.hit(client, now)
                     return self._send(401, {"error": "unauthorized"}, {"WWW-Authenticate": 'Bearer realm="scenesafe"'})
+                if app.rate.hit(caller, now) > RATE_PER_MIN:
+                    return self._send(429, {"error": "rate_limited"}, {"Retry-After": "60"})
                 try:
                     n = int(self.headers.get("Content-Length", "0"))
                 except ValueError:

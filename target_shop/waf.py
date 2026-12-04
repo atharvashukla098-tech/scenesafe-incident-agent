@@ -13,8 +13,9 @@ class WafState:
         self.rules, self.mutations, self.fault = {}, 0, "none"
 
     def active(self, now=None):
+        """Rules still enforced. Under the delay_removal fault, expired rules linger (removal is late)."""
         now = now or time.time()
-        return [r for r in self.rules.values() if r["expires_at"] > now]
+        return [r for r in self.rules.values() if r["expires_at"] > now or r.get("linger")]
 
 
 def make_handler(st):
@@ -52,25 +53,41 @@ def make_handler(st):
         def do_POST(self):
             if not self._auth():
                 return
-            n = int(self.headers.get("Content-Length", 0))
             try:
+                n = int(self.headers.get("Content-Length", 0))
+                if not 0 <= n <= 65536:
+                    raise ValueError
                 body = json.loads(self.rfile.read(n) or b"{}")
-            except json.JSONDecodeError:
+                if not isinstance(body, dict):
+                    raise ValueError
+            except (ValueError, json.JSONDecodeError):
                 return self._send(400, {"error": "bad_json"})
             if self.path == "/admin/fault":
                 st.fault = body.get("mode", "none")
                 return self._send(200, {"fault": st.fault})
+            if self.path == "/admin/release":
+                with st.lock:
+                    r = st.rules.get(body.get("rule_id"))
+                    if r is not None:
+                        r["linger"] = False
+                        r["expires_at"] = min(r["expires_at"], time.time())
+                        st.mutations += 1
+                return self._send(200, {"ok": True})
             if self.path == "/admin/reset":
                 with st.lock:
                     st.rules, st.mutations, st.fault = {}, 0, "none"
                 return self._send(200, {"ok": True})
             if self.path == "/admin/rules":
-                if body.get("kind") not in ("ip_block", "rate_limit") or not body.get("rule_id"):
+                ttl = body.get("ttl_minutes")
+                if body.get("kind") not in ("ip_block", "rate_limit") or not isinstance(body.get("rule_id"), str) \
+                        or not isinstance(body.get("subject"), str) or isinstance(ttl, bool) \
+                        or not isinstance(ttl, int) or not 1 <= ttl <= 1440:
                     return self._send(400, {"error": "bad_rule"})
                 with st.lock:
                     rid = body["rule_id"]
                     if rid not in st.rules:  # idempotent on rule_id
-                        st.rules[rid] = {**body, "expires_at": time.time() + int(body.get("ttl_minutes", 1)) * 60}
+                        st.rules[rid] = {**body, "expires_at": time.time() + ttl * 60,
+                                         "linger": st.fault == "delay_removal"}
                         st.mutations += 1
                     if st.fault == "drop_ack_once":
                         st.fault = "none"

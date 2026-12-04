@@ -11,7 +11,6 @@ import pytest
 from scenesafe import canary, config, db, receipts
 from scenesafe.act_server import build_act_app
 from scenesafe.mcp_http import catalog_sha256
-from scenesafe.policy import propose
 
 TOK = "act-token-test"
 
@@ -234,3 +233,64 @@ def test_loose_private_key_permissions_refused(env, tmp_path, monkeypatch):
     monkeypatch.delenv("SCENESAFE_ALLOW_LOOSE_KEY_PERMS")
     os.chmod(k, 0o600)
     assert len(keys.read_secret(k)) == 32
+
+
+def test_lease_expiry_verified_and_delay_removal_fault_detected(env):
+    iid, a, plans = env.load("S2", 1)
+    blk = next(p for p in plans if p["action_type"] == "block_ip_cidr")
+    env.adapter._call(env.waf_url + "/admin/fault", {"mode": "delay_removal"})
+    assert env.execute(blk["plan_id"], env.approve(blk["plan_id"]))["ok"]
+    for r in env.waf.waf.rules.values():
+        r["expires_at"] = 0                                    # TTL passed on the WAF
+    env.conn.execute("UPDATE leases SET expires_at=?", (db.now() - 1,))
+    # WAF honours an explicit release -> verified EXPIRED
+    rep = env.core.reconcile()
+    assert rep["leases_expired"] == 3 and rep["leases_release_failed"] == 0
+    assert env.waf.waf.active() == []
+
+
+def test_release_failure_when_waf_ignores_release(env, monkeypatch):
+    iid, a, plans = env.load("S2", 1)
+    blk = next(p for p in plans if p["action_type"] == "block_ip_cidr")
+    assert env.execute(blk["plan_id"], env.approve(blk["plan_id"]))["ok"]
+    env.conn.execute("UPDATE leases SET expires_at=?", (db.now() - 1,))
+    monkeypatch.setattr(env.adapter, "release_rule", lambda rid: {"ok": True})   # WAF silently keeps the rule
+    rep = env.core.reconcile()
+    assert rep["leases_release_failed"] == 3
+    assert {r[0] for r in env.conn.execute("SELECT status FROM leases")} == {"RELEASE_FAILED"}
+
+
+def test_mcp_auth_failure_lockout_and_rate_limit(env, tmp_path, monkeypatch):
+    from scenesafe import mcp_http
+    app = build_act_app(env.core, {TOK: "executor"}, 0, tmp_path / "m.sha")
+    (tmp_path / "m.sha").write_text(catalog_sha256(app.tools))
+    srv = app.serve()
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    def post(tok):
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+        c.request("POST", "/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}),
+                  {"Authorization": f"Bearer {tok}", "MCP-Protocol-Version": config.SUPPORTED_MCP_VERSIONS[0]})
+        r = c.getresponse(); r.read(); c.close(); return r.status
+    assert [post("guess") for _ in range(10)] == [401] * 10
+    assert post("guess") == 429 and post(TOK) == 429           # brute force locks the client out, even good tokens
+    app.fails = mcp_http._Window()
+    monkeypatch.setattr(mcp_http, "RATE_PER_MIN", 5)
+    assert [post(TOK) for _ in range(6)] == [200] * 5 + [429]
+    srv.shutdown(); srv.server_close()
+
+
+def test_target_admin_rejects_malformed_bodies(env):
+    import urllib.request, urllib.error
+    def raw(url, data):
+        req = urllib.request.Request(url, data=data, method="POST",
+                                     headers={"Authorization": "Bearer test-admin-token", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=3) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+    assert raw(env.shop_url + "/admin/rollback", b"[1,2]") == 400
+    assert raw(env.shop_url + "/admin/revoke_sessions", b'{"session_ids":"sess_x"}') == 400
+    assert raw(env.waf_url + "/admin/rules", b'{"kind":"ip_block","rule_id":"r","subject":"1.2.3.4/32","ttl_minutes":"9"}') == 400
+    assert raw(env.waf_url + "/admin/rules", b"not json") == 400
+    assert env.mutations() == 0

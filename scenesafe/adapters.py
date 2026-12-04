@@ -23,6 +23,7 @@ class TargetAdapter:  # interface
     def revoke_sessions(self, args): raise NotImplementedError
     def apply_rule(self, rule): raise NotImplementedError
     def get_rule(self, rule_id): raise NotImplementedError
+    def release_rule(self, rule_id): raise NotImplementedError
     def probe(self): raise NotImplementedError
     def mutation_count(self): raise NotImplementedError
 
@@ -54,6 +55,9 @@ class HttpTargetAdapter(TargetAdapter):
 
     def apply_rule(self, rule):
         return self._call(self.w + "/admin/rules", rule)
+
+    def release_rule(self, rule_id):
+        return self._call(self.w + "/admin/release", {"rule_id": rule_id})
 
     def get_rule(self, rule_id):
         rules = self._call(self.w + "/admin/rules").get("rules", [])

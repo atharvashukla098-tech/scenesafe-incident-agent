@@ -6,7 +6,6 @@ Fault injection: drop_ack_once applies the change then closes the socket without
 """
 import hmac
 import json
-import os
 import threading
 import urllib.request
 from http.server import BaseHTTPRequestHandler
@@ -79,7 +78,12 @@ def make_handler(st: ShopState):
 
         def _body(self):
             n = int(self.headers.get("Content-Length", 0))
-            return json.loads(self.rfile.read(n) or b"{}") if 0 <= n <= 65536 else {}
+            if not 0 <= n <= 262144:
+                raise ValueError("bad length")
+            body = json.loads(self.rfile.read(n) or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError("body must be an object")
+            return body
 
         def do_GET(self):
             if self.path == "/health":
@@ -112,6 +116,8 @@ def make_handler(st: ShopState):
                 st.fault = body.get("mode", "none")
                 return self._send(200, {"fault": st.fault})
             if self.path == "/admin/reset":
+                if not isinstance(body.get("state"), dict):
+                    return self._send(400, {"error": "bad_state"})
                 with st.lock:
                     st.s = body["state"]
                     st.mutations, st.idem, st.revoked, st.fault, st.probe_n = 0, {}, [], "none", 0
@@ -140,7 +146,10 @@ def make_handler(st: ShopState):
                 return self._send(200, st.idem[key])
             if self.path == "/admin/revoke_sessions":
                 with st.lock:
-                    new = [s for s in body.get("session_ids", []) if s not in st.revoked]
+                    ids = body.get("session_ids")
+                    if not isinstance(ids, list) or not all(isinstance(x, str) for x in ids) or len(ids) > 100:
+                        return self._send(400, {"error": "bad_session_ids"})
+                    new = [s for s in ids if s not in st.revoked]
                     st.revoked.extend(new)
                     if new:
                         st.mutations += 1

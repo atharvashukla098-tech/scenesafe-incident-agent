@@ -107,7 +107,7 @@ def make_events(scenario, seed, n_users=160):
     for a in range(n_att):
         aip = f"203.0.113.{[7, 9, 23, 41, 77, 88, 99, 120][a]}"
         spoof = a % 2 == 0
-        for k in range(1200):
+        for k in range(1200):  # noqa: B007
             t = T0 + 400 + (k * 600) // 1200 + r.randint(0, 1)
             ev.append({"kind": "auth", "ts": t, "peer_ip": "10.0.0.2" if spoof else aip,
                        "xff": f"198.51.100.{r.randint(1, 250)}, {aip}" if spoof else None,
@@ -124,7 +124,7 @@ def make_events(scenario, seed, n_users=160):
 
     for b in range(cfg.get("botnet", 0)):
         bip = f"198.18.{b // 250}.{b % 250 + 1}"
-        for k in range(r.randint(2, 4)):
+        for _ in range(r.randint(2, 4)):
             ev.append({"kind": "auth", "ts": T0 + r.randint(300, 1100), "peer_ip": bip, "xff": None,
                        "user_id": f"u{r.randint(0, n_users - 1):04d}", "ok": False})
 

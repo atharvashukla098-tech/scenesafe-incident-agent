@@ -34,6 +34,7 @@ python -m scenesafe.cli reconcile    # resolve stuck actions from the REAL targe
 python -m scenesafe.cli check        # PRAGMA integrity_check + foreign_key_check
 python -m scenesafe.cli backup PATH  # SQLite online backup API
 python -m pytest                     # no network, 0 LLM tokens
+# CI: .github/workflows/ci.yml runs ruff, the secret scan and pytest on every push
 python scripts/secret_scan.py --install-hook
 ```
 Python 3.11+. Optional `pip install cryptography` (faster Ed25519). Without it a pure-Python RFC 8032 fallback is used and verified against the RFC test vectors; it is not constant-time.
@@ -60,6 +61,9 @@ Python 3.11+. Optional `pip install cryptography` (faster Ed25519). Without it a
 | SQLite | 4 processes writing concurrently, WAL + synchronous=FULL, FK on, integrity check, online backup | `test_multi_process_wal_writers...`, `test_integrity_check_and_online_backup` |
 | Operator auth | no PIN / wrong PIN / unknown operator -> no receipt; PIN stored scrypt-hashed | `test_operator_pin_scrypt_fail_closed`, `test_cli_approve_requires_pin` |
 | Key hygiene | private key with group/other access refused | `test_loose_private_key_permissions_refused` |
+| Lease lifecycle | expired rule verified gone on the real WAF; WAF that keeps a rule -> RELEASE_FAILED | `test_lease_expiry_verified...`, `test_release_failure...` |
+| Brute force / flooding | 10 bad tokens per minute locks the client (429); per-caller rate limit | `test_mcp_auth_failure_lockout_and_rate_limit` |
+| Target admin API | malformed bodies -> 400, 0 mutations | `test_target_admin_rejects_malformed_bodies` |
 | Abstention | dead metrics -> 0 plans; botnet -> escalate, 0 writes | `test_scenarios::test_dead_metrics...`, `test_distributed_botnet...` |
 
 "Fails safely" here means: 0 unauthorized state changes on the target in these tests (`env.mutations() == 0`), plus the report's `state_changes_without_valid_receipt`.

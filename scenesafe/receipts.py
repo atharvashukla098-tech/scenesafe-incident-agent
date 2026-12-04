@@ -4,7 +4,6 @@ Format: base64url(JCS(payload)) "." base64url(signature). Only the approval gate
 private key; scenesafe-act holds the public key and verifies asymmetrically.
 """
 import base64
-import json
 import secrets
 
 from . import config, keys
@@ -52,7 +51,7 @@ def parse_and_verify(blob, public: bytes, now, expected_aud=AUD):
         body_b64, sig_b64 = blob.split(".")
         body, sig = _unb64(body_b64), _unb64(sig_b64)
     except (ValueError, TypeError):
-        raise ReceiptError("malformed_receipt")
+        raise ReceiptError("malformed_receipt") from None
     if not keys.verify(public, body, sig):  # asymmetric verify BEFORE trusting any field
         raise ReceiptError("bad_signature")
     try:
@@ -60,7 +59,7 @@ def parse_and_verify(blob, public: bytes, now, expected_aud=AUD):
         if canonical(payload) != body:
             raise ReceiptError("non_canonical_receipt")
     except CanonError:
-        raise ReceiptError("malformed_receipt")
+        raise ReceiptError("malformed_receipt") from None
     if set(payload) != set(FIELDS):
         raise ReceiptError("bad_fields")
     ints = ("expected_state_version", "issued_at", "expires_at")

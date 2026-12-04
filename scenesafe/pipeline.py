@@ -2,7 +2,6 @@
 import json
 
 from . import config, db, forensics, keys, policy
-from .canon import sha256_hex
 from .ingest import ingest, load_derived
 from .vault import verify_vault
 

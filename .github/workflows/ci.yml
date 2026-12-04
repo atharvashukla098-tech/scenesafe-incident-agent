@@ -1,0 +1,17 @@
+name: ci
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install pytest ruff cryptography
+      - run: ruff check scenesafe target_shop scripts tests --select F,E9,B,S102,S307,S602,S608,PLE,RUF006 --ignore B008
+      - run: python scripts/secret_scan.py --all
+      - run: python -m pytest

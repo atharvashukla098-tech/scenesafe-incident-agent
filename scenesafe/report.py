@@ -17,18 +17,20 @@ def build(conn, incident_id):
         return None
     a = json.loads(inc["analysis_json"])
     plans = conn.execute("SELECT * FROM plans WHERE incident_id=? ORDER BY seq", (incident_id,)).fetchall()
-    ids = [p["plan_id"] for p in plans]
-    q = ",".join("?" * len(ids)) or "''"
-    rcpt = conn.execute(f"SELECT COUNT(*) c FROM receipts WHERE plan_id IN ({q})", ids).fetchone()["c"]
-    consumed = conn.execute(f"SELECT COUNT(*) c FROM consumed_receipts WHERE reason='executed' AND receipt_id IN "
-                            f"(SELECT receipt_id FROM receipts WHERE plan_id IN ({q}))", ids).fetchone()["c"]
-    actions = conn.execute(f"SELECT status, receipt_id FROM actions WHERE plan_id IN ({q})", ids).fetchall()
-    # an action is "authorized" only if its receipt row exists AND was consumed by an execution
+    rcpt = conn.execute("SELECT COUNT(*) c FROM receipts r JOIN plans p ON p.plan_id=r.plan_id WHERE p.incident_id=?",
+                        (incident_id,)).fetchone()["c"]
+    consumed = conn.execute("SELECT COUNT(*) c FROM consumed_receipts c JOIN receipts r ON r.receipt_id=c.receipt_id "
+                            "JOIN plans p ON p.plan_id=r.plan_id WHERE p.incident_id=? AND c.reason='executed'",
+                            (incident_id,)).fetchone()["c"]
+    actions = conn.execute("SELECT a.status, a.receipt_id FROM actions a JOIN plans p ON p.plan_id=a.plan_id "
+                           "WHERE p.incident_id=?", (incident_id,)).fetchall()
+    # an action counts as authorized only if its receipt exists AND was consumed by an execution
     unauthorized = sum(1 for x in actions if not conn.execute(
         "SELECT 1 FROM consumed_receipts c JOIN receipts r ON r.receipt_id=c.receipt_id "
         "WHERE c.receipt_id=? AND c.reason='executed'", (x["receipt_id"],)).fetchone())
-    rej = conn.execute("SELECT reason, COUNT(*) c FROM audit WHERE outcome='REJECTED' AND tool='execute_plan' "
-                       "AND (plan_id IN (" + q + ")) GROUP BY reason", ids).fetchall()
+    rej = conn.execute("SELECT a.reason, COUNT(*) c FROM audit a JOIN plans p ON p.plan_id=a.plan_id "
+                       "WHERE a.outcome='REJECTED' AND a.tool='execute_plan' AND p.incident_id=? GROUP BY a.reason",
+                       (incident_id,)).fetchall()
     can = conn.execute("SELECT * FROM canary WHERE incident_id=?", (incident_id,)).fetchone()
     verdict = json.loads(can["verdict_json"]) if can and can["verdict_json"] != "{}" else None
     if can and verdict is None:

@@ -7,7 +7,7 @@ under BEGIN IMMEDIATE) -> hard caps -> CAS execution -> reconcile on unknown out
 import ipaddress
 import json
 
-from . import canary, config, db, keys, receipts
+from . import canary, config, db, receipts
 from .adapters import AckLost, TargetRejected
 from .policy import plan_hash as compute_plan_hash
 from .schemas import validate_action_args, SchemaError
@@ -92,7 +92,7 @@ class ActCore:
         Never re-applies anything: the receipt is already consumed, so a retry needs a fresh human approval."""
         conn = db.connect(self.db_path)
         now = self.clock()
-        report = {"actions": {}, "leases_expired": 0, "canaries_failed": 0}
+        report = {"actions": {}, "leases_expired": 0, "leases_release_failed": 0, "canaries_failed": 0}
         try:
             rows = conn.execute("SELECT a.action_id, a.plan_id, a.status FROM actions a WHERE a.status IN "
                                 "('EXECUTING','UNKNOWN_RECONCILING') AND a.updated_at<=?", (now - stuck_after,)).fetchall()
@@ -118,9 +118,7 @@ class ActCore:
                 report["actions"][a["action_id"]] = verdict
                 if verdict == "SUCCEEDED" and start_canary:
                     self._maybe_start_canary(conn, plan["incident_id"])
-            cur = conn.execute("UPDATE leases SET status='EXPIRED' WHERE status IN ('ACTIVE','UNKNOWN','APPLYING') "
-                               "AND expires_at<=?", (now,))
-            report["leases_expired"] = cur.rowcount
+            report["leases_expired"], report["leases_release_failed"] = self._release_expired(conn, now)
             if at_startup:  # no canary thread can be alive in a freshly started process
                 v = json.dumps({"status": "CANARY_FAILED", "reason": "interrupted_by_restart", "probes": 0,
                                 "err5xx": 0, "checkout_ok": 0, "windows": 0})
@@ -134,6 +132,26 @@ class ActCore:
             return report
         finally:
             conn.close()
+
+    def _release_expired(self, conn, now):
+        """Lease lifecycle ACTIVE -> EXPIRING -> EXPIRED, verified against the REAL WAF. If the rule is still
+        enforced after its TTL, ask the WAF to release it once; if it is still there, RELEASE_FAILED (escalate)."""
+        expired = failed = 0
+        rows = conn.execute("SELECT lease_id FROM leases WHERE status IN ('ACTIVE','UNKNOWN','APPLYING','EXPIRING',"
+                            "'RELEASE_FAILED') AND expires_at<=?", (now,)).fetchall()
+        for r in rows:
+            lid = r["lease_id"]
+            conn.execute("UPDATE leases SET status='EXPIRING' WHERE lease_id=?", (lid,))
+            try:
+                if self.adapter.get_rule(lid):
+                    self.adapter.release_rule(lid)
+                still = bool(self.adapter.get_rule(lid))
+            except (AckLost, TargetRejected):
+                still = True
+            conn.execute("UPDATE leases SET status=? WHERE lease_id=?", ("RELEASE_FAILED" if still else "EXPIRED", lid))
+            failed += still
+            expired += not still
+        return expired, failed
 
     def _observe(self, action_type, plan, args):
         """Read-only: what actually happened on the target?"""
@@ -172,7 +190,7 @@ class ActCore:
         try:
             rc = receipts.parse_and_verify(row["blob"], self.pub, now)
         except receipts.ReceiptError as e:
-            raise Reject(403, f"receipt_{e.code}")
+            raise Reject(403, f"receipt_{e.code}") from None
         if rc["receipt_id"] != receipt_id:
             raise Reject(403, "receipt_id_mismatch")
         if conn.execute("SELECT 1 FROM consumed_receipts WHERE receipt_id=?", (receipt_id,)).fetchone():
@@ -198,7 +216,7 @@ class ActCore:
         try:
             validate_action_args(plan["action_type"], args)
         except SchemaError:
-            raise Reject(403, "args_schema_violation")
+            raise Reject(403, "args_schema_violation") from None
         ev = self.verify_evidence(plan["incident_id"])
         if not ev["ok"] or ev["raw_sha256"] != rc["evidence_sha256"]:
             raise Reject(403, "evidence_integrity_failed")
@@ -206,7 +224,7 @@ class ActCore:
             try:
                 live = self.adapter.get_state()["current_deployment_id"]
             except (AckLost, TargetRejected):
-                raise Reject(503, "target_unreachable")
+                raise Reject(503, "target_unreachable") from None
             if live != plan["expected_deployment_id"]:
                 raise Reject(409, "deployment_drift")
         key = args["idempotency_key"]
@@ -248,7 +266,7 @@ class ActCore:
             try:
                 net = ipaddress.ip_network(f"{t['ip']}/{t['prefix']}", strict=True)
             except ValueError:
-                raise Reject(403, "cap_invalid_or_unaligned_cidr")
+                raise Reject(403, "cap_invalid_or_unaligned_cidr") from None
             if net.version == 4 and t["prefix"] < MAX_V4_BREADTH or net.version == 6 and t["prefix"] < MAX_V6_BREADTH:
                 raise Reject(403, "cap_cidr_too_broad")
             total_new += weight(net)
@@ -316,7 +334,7 @@ class ActCore:
             conn.execute("INSERT INTO leases VALUES(?,?,?,?,?,?,?)",
                          (r["rule_id"], action_id, r["kind"], r["subject"], addr, "APPLYING", exp))
             state = None
-            for attempt in (1, 2):
+            for _attempt in (1, 2):
                 try:
                     self.adapter.apply_rule(r)
                     state = "ACTIVE"

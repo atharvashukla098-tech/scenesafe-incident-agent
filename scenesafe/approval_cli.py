@@ -25,7 +25,7 @@ def _operators_path():
 
 def set_pin(name, pin):
     """Store a scrypt hash of the operator PIN (file mode 600). The PIN itself is never stored."""
-    import hashlib, os, pathlib
+    import hashlib, os
     path = _operators_path()
     ops = json.loads(path.read_text()) if path.exists() else {}
     salt = os.urandom(16)
@@ -89,7 +89,7 @@ def approve(conn, plan_id, approver, confirm, action_seed, adapter, verify_evide
             if adapter.get_state()["current_deployment_id"] != p["expected_deployment_id"]:
                 raise ApprovalError("deployment drift: current deployment differs from the plan")
         except (AckLost, TargetRejected):
-            raise ApprovalError("target unreachable")
+            raise ApprovalError("target unreachable") from None
     plan = {"incident_id": p["incident_id"], "action_type": p["action_type"], "args": json.loads(p["args_json"]),
             "evidence_sha256": p["evidence_sha256"], "plan_id": p["plan_id"], "plan_hash": p["plan_hash"],
             "expected_deployment_id": p["expected_deployment_id"],

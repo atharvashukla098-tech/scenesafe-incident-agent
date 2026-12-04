@@ -13,7 +13,6 @@ def run_canary(db_path, adapter, incident_id, window_seconds, probes_per_window,
     started = clock()
     idx = 0
     while True:
-        w_start = clock()
         n = err = ok = 0
         lats = []
         for _ in range(probes_per_window):
