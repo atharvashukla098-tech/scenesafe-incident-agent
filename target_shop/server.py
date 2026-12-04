@@ -9,7 +9,8 @@ import json
 import os
 import threading
 import urllib.request
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from scenesafe.httpserver import QuietServer
 
 
 class ShopState:
@@ -56,6 +57,7 @@ class ShopState:
 def make_handler(st: ShopState):
     class H(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.0"
+        timeout = 10
 
         def log_message(self, *a):
             pass
@@ -150,7 +152,7 @@ def make_handler(st: ShopState):
 
 def serve(state, admin_token, port, waf_url=None):
     st = ShopState(state, admin_token, waf_url)
-    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(st))
+    srv = QuietServer(("127.0.0.1", port), make_handler(st))
     srv.daemon_threads = True
     srv.shop = st
     return srv

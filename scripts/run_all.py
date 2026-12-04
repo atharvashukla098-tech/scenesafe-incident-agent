@@ -14,6 +14,10 @@ PY = sys.executable
 
 def main():
     scenario = sys.argv[1] if len(sys.argv) > 1 else "S1"
+    sys.path.insert(0, str(ROOT))
+    from scenesafe import config, db
+    config.load_env()
+    db.init(config.db_path()).close()   # scenesafe-ro opens the DB read-only, so it must already exist
     env = {**os.environ, "PYTHONPATH": str(ROOT)}
     procs = [
         subprocess.Popen([PY, "-m", "target_shop.waf"], cwd=ROOT, env=env),

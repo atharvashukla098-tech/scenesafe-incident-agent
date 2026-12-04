@@ -113,6 +113,22 @@ def set_plan_status(conn, plan_id, new):
     conn.execute("UPDATE plans SET status=? WHERE plan_id=?", (new, plan_id))
 
 
+def backup(conn, dest_path):
+    """Consistent online copy using SQLite's backup API (safe while writers are active)."""
+    import sqlite3
+    pathlib.Path(dest_path).parent.mkdir(parents=True, exist_ok=True)
+    dst = sqlite3.connect(str(dest_path))
+    try:
+        conn.backup(dst)
+    finally:
+        dst.close()
+
+
+def integrity_ok(conn):
+    return conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok" and not conn.execute(
+        "PRAGMA foreign_key_check").fetchall()
+
+
 def audit(conn, component, tool, caller_id, outcome, reason=None, plan_id=None):
     conn.execute(
         "INSERT INTO audit(ts,component,tool,caller_id,plan_id,outcome,reason) VALUES(?,?,?,?,?,?,?)",

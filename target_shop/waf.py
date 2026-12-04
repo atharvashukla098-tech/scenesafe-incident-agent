@@ -3,7 +3,8 @@ import hmac
 import json
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from scenesafe.httpserver import QuietServer
 
 
 class WafState:
@@ -19,6 +20,7 @@ class WafState:
 def make_handler(st):
     class H(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.0"
+        timeout = 10
 
         def log_message(self, *a):
             pass
@@ -83,7 +85,7 @@ def make_handler(st):
 
 def serve(admin_token, port):
     st = WafState(admin_token)
-    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(st))
+    srv = QuietServer(("127.0.0.1", port), make_handler(st))
     srv.daemon_threads = True
     srv.waf = st
     return srv

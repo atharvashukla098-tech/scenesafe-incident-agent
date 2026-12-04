@@ -35,7 +35,10 @@ def build_ro_app(db_path, verify_evidence, vault_dir, tokens, port, manifest_pat
         return {"ok": True, "state": r["state"], "state_version": r["state_version"], "analysis": an}
 
     def deploy_history(a, c):
-        recs = [x for x in load_derived(vault_dir, a["incident_id"]) if x["kind"] == "deploy"]
+        try:
+            recs = [x for x in load_derived(vault_dir, a["incident_id"]) if x["kind"] == "deploy"]
+        except OSError:
+            return {"ok": False, "error": "unknown_incident"}
         return {"ok": True, "deploys": [{k: x[k] for k in ("deployment_id", "prev_deployment_id", "ts", "migration_reversible")}
                                         | {"evidence_id": f"L{x['_line']}"} for x in recs]}
 

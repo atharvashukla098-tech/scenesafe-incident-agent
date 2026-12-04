@@ -9,7 +9,8 @@ import hmac
 import json
 import pathlib
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from .httpserver import QuietServer
 
 from . import config
 from .canon import canonical, loads_strict, CanonError, sha256_hex
@@ -73,6 +74,9 @@ class McpApp:
     # --- rpc
     def handle(self, req, caller):
         rid, method, params = req.get("id"), req.get("method"), req.get("params") or {}
+        if not isinstance(params, dict) or not isinstance(method, str):
+            return {"jsonrpc": "2.0", "id": rid if isinstance(rid, (int, str)) else None,
+                    "error": {"code": -32600, "message": "invalid request"}}
         if method == "initialize":
             want = params.get("protocolVersion")
             ver = want if want in self.supported else self.supported[0]
@@ -106,6 +110,7 @@ class McpApp:
     def make_handler(app):
         class H(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            timeout = 10  # drop stalled/slowloris clients
 
             def log_message(self, *a):
                 pass
@@ -141,6 +146,7 @@ class McpApp:
                 except ValueError:
                     n = -1
                 if n < 0 or n > MAX_BODY:
+                    self.close_connection = True
                     return self._send(413, {"error": "bad_length"})
                 try:
                     req = loads_strict(self.rfile.read(n), max_depth=12, on_float=lambda s: s)
@@ -153,11 +159,16 @@ class McpApp:
                         return self._send(400, {"error": "missing_or_unsupported_MCP-Protocol-Version"})
                 if "id" not in req:  # notification
                     return self._send(202)
-                self._send(200, app.handle(req, caller))
+                try:
+                    resp = app.handle(req, caller)
+                except Exception:  # noqa: BLE001 - malformed params must never kill the connection thread
+                    resp = {"jsonrpc": "2.0", "id": req.get("id") if isinstance(req.get("id"), (int, str)) else None,
+                            "error": {"code": -32603, "message": "internal error"}}
+                self._send(200, resp)
         return H
 
     def serve(self, host="127.0.0.1"):
-        self.server = ThreadingHTTPServer((host, self.port), self.make_handler())
+        self.server = QuietServer((host, self.port), self.make_handler())
         self.server.daemon_threads = True
         return self.server
 

@@ -12,7 +12,7 @@ def vault_pub():
 
 
 def run_ingest(incident_id):
-    seed = keys.read_hex(config.key_path("VAULT_SIGNING_KEY_PATH"))
+    seed = keys.read_secret(config.key_path("VAULT_SIGNING_KEY_PATH"))
     return ingest(incident_id, config.incidents_dir(), config.vault_dir(), config.checkpoint_dir(), seed)
 
 
@@ -31,7 +31,8 @@ def analyze_incident(conn, incident_id, adapter, pub=None):
         with db.tx(conn):
             conn.execute(
                 "INSERT INTO incidents VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(incident_id) DO UPDATE SET "
-                "evidence_status='INSUFFICIENT_EVIDENCE', state='VAULT_INTEGRITY_FAILED', analysis_json=excluded.analysis_json",
+                "evidence_status='INSUFFICIENT_EVIDENCE', state='VAULT_INTEGRITY_FAILED', analysis_json=excluded.analysis_json "
+                "WHERE incidents.state='ANALYZED'",
                 (incident_id, v.get("raw_sha256") or "", v.get("manifest_sha256") or "",
                  "INSUFFICIENT_EVIDENCE", "VAULT_INTEGRITY_FAILED", 0, None,
                  json.dumps(analysis, sort_keys=True), db.now()))

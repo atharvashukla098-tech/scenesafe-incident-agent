@@ -2,6 +2,9 @@
   python -m scenesafe.cli verify INC     verify_vault: signature, hashes, chain, external checkpoint
   python -m scenesafe.cli analyze INC    deterministic analysis + PENDING ActionPlans
   python -m scenesafe.cli report INC     deterministic executive report (markdown)
+  python -m scenesafe.cli reconcile      resolve stuck actions against real target state
+  python -m scenesafe.cli backup PATH    consistent online copy of scenesafe.db (SQLite backup API)
+  python -m scenesafe.cli check          PRAGMA integrity_check + foreign_key_check
 """
 import json
 import sys
@@ -13,6 +16,21 @@ from .adapters import HttpTargetAdapter
 def main(argv=None):
     config.load_env()
     argv = argv if argv is not None else sys.argv[1:]
+    if argv and argv[0] in ("reconcile", "check") and len(argv) == 1 or argv and argv[0] == "backup" and len(argv) == 2:
+        conn = db.init(config.db_path())
+        if argv[0] == "check":
+            ok = db.integrity_ok(conn)
+            print("scenesafe.db integrity OK" if ok else "scenesafe.db INTEGRITY PROBLEM")
+            return 0 if ok else 1
+        if argv[0] == "backup":
+            db.backup(conn, argv[1])
+            print(f"backup written to {argv[1]}")
+            return 0
+        from .act_core import ActCore
+        adapter = HttpTargetAdapter(config.target_url(), config.waf_url(), config.get("TARGET_ADMIN_TOKEN", ""))
+        core = ActCore(config.db_path(), adapter, b"\0" * 32, pipeline.verify, auto_canary=False)
+        print(json.dumps(core.reconcile(stuck_after=0, start_canary=False), indent=2))
+        return 0
     if len(argv) != 2 or argv[0] not in ("verify", "analyze", "report"):
         print(__doc__)
         return 2

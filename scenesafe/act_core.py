@@ -19,6 +19,11 @@ MAX_V4_BREADTH, MAX_V6_BREADTH = 24, 56
 EXECUTOR = "executor"
 
 
+def weight(net):
+    """Address-budget units: IPv4 = addresses; IPv6 = /64 subnets (a /56 weighs 256, a /128 weighs 1)."""
+    return net.num_addresses if net.version == 4 else max(1, 2 ** (64 - net.prefixlen))
+
+
 class Reject(Exception):
     def __init__(self, status, code):
         super().__init__(code)
@@ -80,6 +85,74 @@ class ActCore:
                         "SELECT receipt_id FROM receipts WHERE plan_id=? ORDER BY issued_at", (plan_id,))]}
         finally:
             conn.close()
+
+    # ------------------------------------------------------------------ crash recovery
+    def reconcile(self, stuck_after=30, at_startup=False, start_canary=True):
+        """Resolve actions left EXECUTING/UNKNOWN_RECONCILING (crash, timeout) by querying REAL target state.
+        Never re-applies anything: the receipt is already consumed, so a retry needs a fresh human approval."""
+        conn = db.connect(self.db_path)
+        now = self.clock()
+        report = {"actions": {}, "leases_expired": 0, "canaries_failed": 0}
+        try:
+            rows = conn.execute("SELECT a.action_id, a.plan_id, a.status FROM actions a WHERE a.status IN "
+                                "('EXECUTING','UNKNOWN_RECONCILING') AND a.updated_at<=?", (now - stuck_after,)).fetchall()
+            for a in rows:
+                plan = conn.execute("SELECT * FROM plans WHERE plan_id=?", (a["plan_id"],)).fetchone()
+                args = json.loads(plan["args_json"])
+                try:
+                    verdict, detail = self._observe(plan["action_type"], plan, args)
+                except (AckLost, TargetRejected):
+                    report["actions"][a["action_id"]] = "target_unreachable"
+                    continue
+                detail = {**detail, "reconciled_after_crash": True}
+                new_plan = {"SUCCEEDED": "SUCCEEDED", "FAILED": "FAILED", "PARTIAL": "PARTIALLY_EXECUTED"}[verdict]
+                with db.tx(conn):
+                    conn.execute("UPDATE actions SET status=?, detail_json=?, updated_at=? WHERE action_id=?",
+                                 ("FAILED" if verdict == "PARTIAL" else verdict, json.dumps(detail), now, a["action_id"]))
+                    conn.execute("UPDATE plans SET status=? WHERE plan_id=? AND status IN ('EXECUTING','REQUIRES_ESCALATION')",
+                                 (new_plan, a["plan_id"]))
+                    if plan["action_type"] in ("block_ip_cidr", "enable_adaptive_rate_limit"):
+                        for rid, present in detail.get("rules", {}).items():
+                            conn.execute("UPDATE leases SET status=? WHERE lease_id=? AND status IN ('APPLYING','UNKNOWN')",
+                                         ("ACTIVE" if present else "APPLY_FAILED", rid))
+                report["actions"][a["action_id"]] = verdict
+                if verdict == "SUCCEEDED" and start_canary:
+                    self._maybe_start_canary(conn, plan["incident_id"])
+            cur = conn.execute("UPDATE leases SET status='EXPIRED' WHERE status IN ('ACTIVE','UNKNOWN','APPLYING') "
+                               "AND expires_at<=?", (now,))
+            report["leases_expired"] = cur.rowcount
+            if at_startup:  # no canary thread can be alive in a freshly started process
+                v = json.dumps({"status": "CANARY_FAILED", "reason": "interrupted_by_restart", "probes": 0,
+                                "err5xx": 0, "checkout_ok": 0, "windows": 0})
+                for c in conn.execute("SELECT incident_id FROM canary WHERE status='REMEDIATED_PENDING_CANARY'").fetchall():
+                    with db.tx(conn):
+                        conn.execute("UPDATE canary SET status='CANARY_FAILED', verdict_json=? WHERE incident_id=?",
+                                     (v, c["incident_id"]))
+                        conn.execute("UPDATE incidents SET state='CANARY_FAILED' WHERE incident_id=?", (c["incident_id"],))
+                    report["canaries_failed"] += 1
+            db.audit(conn, "act", "reconcile", None, "ALLOWED", json.dumps(report, sort_keys=True))
+            return report
+        finally:
+            conn.close()
+
+    def _observe(self, action_type, plan, args):
+        """Read-only: what actually happened on the target?"""
+        if action_type == "rollback_deploy":
+            cur = self.adapter.get_state()["current_deployment_id"]
+            if cur == args["target_previous_deployment_id"]:
+                return "SUCCEEDED", {"observed_deployment": cur}
+            return "FAILED", {"observed_deployment": cur, "note": "not applied; fresh approval required to retry"}
+        if action_type == "revoke_sessions":
+            revoked = set(self.adapter.get_state().get("revoked_sessions", []))
+            have = len(set(args["session_ids"]) & revoked)
+            verdict = "SUCCEEDED" if have == len(set(args["session_ids"])) else ("PARTIAL" if have else "FAILED")
+            return verdict, {"revoked_observed": have}
+        key = args["idempotency_key"]
+        ids = ([f"{key}:{i}" for i in range(len(args["targets"]))] if action_type == "block_ip_cidr" else [f"{key}:rl"])
+        present = {rid: bool(self.adapter.get_rule(rid)) for rid in ids}
+        n = sum(present.values())
+        verdict = "SUCCEEDED" if n == len(ids) else ("PARTIAL" if n else "FAILED")
+        return verdict, {"rules": present}
 
     # ------------------------------------------------------------------ internals
     def _execute(self, conn, plan_id, receipt_id, action_type, plan_hash8, caller):
@@ -178,7 +251,7 @@ class ActCore:
                 raise Reject(403, "cap_invalid_or_unaligned_cidr")
             if net.version == 4 and t["prefix"] < MAX_V4_BREADTH or net.version == 6 and t["prefix"] < MAX_V6_BREADTH:
                 raise Reject(403, "cap_cidr_too_broad")
-            total_new += net.num_addresses
+            total_new += weight(net)
         if active["c"] + len(args["targets"]) > MAX_ACTIVE_RULES:
             raise Reject(403, "cap_active_rules")
         if active["a"] + total_new > MAX_TOTAL_ADDRESSES:
@@ -238,7 +311,7 @@ class ActCore:
                       "retry_after_seconds": args["retry_after_seconds"]}]
         ok = bad = unknown = 0
         for r in rules:
-            addr = ipaddress.ip_network(r["subject"], strict=True).num_addresses if r["kind"] == "ip_block" else 0
+            addr = weight(ipaddress.ip_network(r["subject"], strict=True)) if r["kind"] == "ip_block" else 0
             exp = now + r["ttl_minutes"] * 60
             conn.execute("INSERT INTO leases VALUES(?,?,?,?,?,?,?)",
                          (r["rule_id"], action_id, r["kind"], r["subject"], addr, "APPLYING", exp))

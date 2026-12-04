@@ -125,9 +125,11 @@ def build_plans(incident_id, analysis, ctx, evidence_sha, target_state, state_ve
             add("block_ip_cidr", None, cf + ["Collateral not proven <= 5%: abstain."], gate, status="REQUIRES_ESCALATION")
         if attack["compromised_sessions"]:
             comp = attack["compromised_sessions"][:25]
+            extra = len(attack["compromised_sessions"]) - len(comp)
             add("revoke_sessions", {"session_ids": comp, "user_recovery": "force_password_reset", "idempotency_key": ""},
                 [f"Option A revoke {len(comp)} explicit session IDs created from attacker IPs after a failure burst; "
-                 f"each user must reset the password (recovery path).",
+                 f"each user must reset the password (recovery path)."
+                 + (f" {extra} more need a follow-up plan (max 25 per plan)." if extra else ""),
                  f"Collateral of A: 0/{n_legit} valid sessions (none of these sessions pass the legitimate-session test).",
                  "Option B wildcard/global session revoke rejected: would log out every customer."],
                 {"num": 0, "den": n_legit, "ok": True, "wilson95_upper_bp": collateral_gate(0, n_legit)["wilson95_upper_bp"]},
@@ -157,8 +159,14 @@ def build_plans(incident_id, analysis, ctx, evidence_sha, target_state, state_ve
 def propose(conn, incident_id, manifest, analysis, ctx, target_state):
     """Persist the incident decision and PENDING plans. A changed decision bumps state_version,
     which invalidates every previously signed receipt (expected_state_version mismatch)."""
-    row = conn.execute("SELECT state_version, decision_digest FROM incidents WHERE incident_id=?", (incident_id,)).fetchone()
+    row = conn.execute("SELECT state, state_version, decision_digest, analysis_json FROM incidents WHERE incident_id=?", (incident_id,)).fetchone()
     version = row["state_version"] if row else 0
+    if row and row["state"] != "ANALYZED":
+        # remediation already started/finished: never re-plan from a changed target state
+        existing = conn.execute("SELECT * FROM plans WHERE incident_id=? ORDER BY seq", (incident_id,)).fetchall()
+        return json.loads(row["analysis_json"]), [
+            {**dict(p), "args": json.loads(p["args_json"]), "counterfactual": json.loads(p["counterfactual_json"]),
+             "collateral": json.loads(p["collateral_json"])} for p in existing]
     plans = build_plans(incident_id, analysis, ctx, manifest["raw_sha256"], target_state, version, conn)
     digest = decision_digest(analysis, plans)
     if row and row["decision_digest"] != digest:

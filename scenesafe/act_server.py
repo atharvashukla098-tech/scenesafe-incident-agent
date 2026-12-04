@@ -37,9 +37,15 @@ def main():
     port = config.get_int("SCENESAFE_ACT_PORT", 8202)
     adapter = HttpTargetAdapter(config.target_url(), config.waf_url(), config.get("TARGET_ADMIN_TOKEN", ""))
     pub = keys.read_hex(config.key_path("ACTION_PUBLIC_KEY_PATH"))
+    from . import db
+    db.init(config.db_path()).close()
     core = ActCore(config.db_path(), adapter, pub, pipeline.verify,
                    canary_window_seconds=float(config.get("CANARY_WINDOW_SECONDS", "5")),
                    canary_probes=config.get_int("CANARY_PROBES_PER_WINDOW", 20))
+    try:
+        print("startup reconcile:", core.reconcile(at_startup=True), flush=True)
+    except Exception as e:  # noqa: BLE001 - target may not be up yet; actions stay flagged until next reconcile
+        print(f"startup reconcile deferred: {type(e).__name__}", file=sys.stderr, flush=True)
     app = build_act_app(core, {config.get("SCENESAFE_ACT_TOKEN", ""): "executor"}, port,
                         config.ROOT / "manifests" / "catalog_act.sha256")
     if not app.catalog_ok():

@@ -60,8 +60,22 @@ def _write_memory(conn, incident_id, verdict):
                                   "canary_probes": verdict["probes"], "criteria": "synthetic probes"}), db.now()))
 
 
+def _safe_run(db_path, adapter, incident_id, window_seconds, probes_per_window):
+    try:
+        run_canary(db_path, adapter, incident_id, window_seconds, probes_per_window)
+    except Exception as e:  # noqa: BLE001 - fail safe: an errored canary is a failed canary
+        conn = db.connect(db_path)
+        v = {"status": "CANARY_FAILED", "reason": f"canary_error:{type(e).__name__}", "probes": 0, "err5xx": 0,
+             "checkout_ok": 0, "windows": 0}
+        with db.tx(conn):
+            conn.execute("UPDATE canary SET status='CANARY_FAILED', verdict_json=? WHERE incident_id=?",
+                         (json.dumps(v), incident_id))
+            conn.execute("UPDATE incidents SET state='CANARY_FAILED' WHERE incident_id=?", (incident_id,))
+        conn.close()
+
+
 def start_background(db_path, adapter, incident_id, window_seconds, probes_per_window):
-    t = threading.Thread(target=run_canary, args=(db_path, adapter, incident_id, window_seconds, probes_per_window),
+    t = threading.Thread(target=_safe_run, args=(db_path, adapter, incident_id, window_seconds, probes_per_window),
                          daemon=True, name=f"canary-{incident_id}")
     t.start()
     return t

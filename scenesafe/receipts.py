@@ -63,6 +63,12 @@ def parse_and_verify(blob, public: bytes, now, expected_aud=AUD):
         raise ReceiptError("malformed_receipt")
     if set(payload) != set(FIELDS):
         raise ReceiptError("bad_fields")
+    ints = ("expected_state_version", "issued_at", "expires_at")
+    strs = [f for f in FIELDS if f not in ints + ("args", "expected_deployment_id")]
+    if any(isinstance(payload[f], bool) or not isinstance(payload[f], int) for f in ints) \
+            or any(not isinstance(payload[f], str) for f in strs) or not isinstance(payload["args"], dict) \
+            or not (payload["expected_deployment_id"] is None or isinstance(payload["expected_deployment_id"], str)):
+        raise ReceiptError("bad_field_types")
     if payload["kid"] != keys.fingerprint(public):
         raise ReceiptError("unknown_kid")
     if payload["aud"] != expected_aud:

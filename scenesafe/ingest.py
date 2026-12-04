@@ -297,18 +297,29 @@ def read_chain(vault_root):
 
 
 def _append_chain(vault_root, checkpoint_root, incident_id, manifest_sha):
-    chain = read_chain(vault_root)
-    prev = chain[-1]["entry_hash"] if chain else GENESIS
-    e = {"seq": len(chain) + 1, "incident_id": incident_id, "manifest_sha256": manifest_sha, "prev": prev}
-    e["entry_hash"] = _entry_hash(e)
+    import fcntl
     p = pathlib.Path(vault_root) / "chain.jsonl"
-    with open(p, "a") as f:
-        f.write(json.dumps(e, sort_keys=True) + "\n")
-        f.flush()
-        os.fsync(f.fileno())
+    p.parent.mkdir(parents=True, exist_ok=True)
     cp = pathlib.Path(checkpoint_root)
     cp.mkdir(parents=True, exist_ok=True)
-    (cp / "chain_head.json").write_text(json.dumps({"seq": e["seq"], "entry_hash": e["entry_hash"]}))
+    with open(p, "a+") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)  # serialize concurrent ingests (read-modify-append must be atomic)
+        try:
+            chain = read_chain(vault_root)
+            prev = chain[-1]["entry_hash"] if chain else GENESIS
+            e = {"seq": len(chain) + 1, "incident_id": incident_id, "manifest_sha256": manifest_sha, "prev": prev}
+            e["entry_hash"] = _entry_hash(e)
+            f.write(json.dumps(e, sort_keys=True) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+            tmp = cp / "chain_head.json.tmp"
+            with open(tmp, "w") as t:
+                t.write(json.dumps({"seq": e["seq"], "entry_hash": e["entry_hash"]}))
+                t.flush()
+                os.fsync(t.fileno())
+            os.replace(tmp, cp / "chain_head.json")
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
 
 
 def load_derived(vault_root, incident_id):

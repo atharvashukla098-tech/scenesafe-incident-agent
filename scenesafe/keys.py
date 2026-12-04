@@ -60,6 +60,16 @@ def read_hex(path) -> bytes:
     return bytes.fromhex(pathlib.Path(path).read_text().strip())
 
 
+def read_secret(path) -> bytes:
+    """Read a private key file; refuse if group/other can access it (set SCENESAFE_ALLOW_LOOSE_KEY_PERMS=1 only
+    on filesystems that cannot represent mode 600, e.g. /mnt/c on WSL; not recommended)."""
+    p = pathlib.Path(path)
+    mode = p.stat().st_mode & 0o777
+    if mode & 0o077 and os.environ.get("SCENESAFE_ALLOW_LOOSE_KEY_PERMS") != "1":
+        raise PermissionError(f"{p} has mode {oct(mode)}; run: chmod 600 {p}")
+    return read_hex(p)
+
+
 def write_public(path, data: bytes):
     p = pathlib.Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)

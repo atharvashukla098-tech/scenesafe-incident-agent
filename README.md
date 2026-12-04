@@ -26,9 +26,13 @@ python scripts/seed.py               # S1..S7 incidents -> vault
 python scripts/update_manifest.py    # pin MCP tool catalogs (review diffs first)
 python scripts/run_all.py S1         # waf + shop + scenesafe-ro (8201) + scenesafe-act (8202)
 python -m scenesafe.cli analyze INC  # PENDING plans (INC id in data/scenario_index.json)
-python -m scenesafe.approval_cli approve PLAN --approver operator1   # Gate 1
+python -m scenesafe.approval_cli set-pin operator1                  # once: scrypt-hashed operator PIN
+python -m scenesafe.approval_cli approve PLAN --approver operator1   # Gate 1 (asks PIN, then plan hash)
 # Gate 2 happens in TrueForge Chat UI via tool.approval_required on execute_plan
 python -m scenesafe.cli report INC
+python -m scenesafe.cli reconcile    # resolve stuck actions from the REAL target state (also runs at act startup)
+python -m scenesafe.cli check        # PRAGMA integrity_check + foreign_key_check
+python -m scenesafe.cli backup PATH  # SQLite online backup API
 python -m pytest                     # no network, 0 LLM tokens
 python scripts/secret_scan.py --install-hook
 ```
@@ -52,6 +56,10 @@ Python 3.11+. Optional `pip install cryptography` (faster Ed25519). Without it a
 | Evidence | NUL, bad UTF-8, duplicate keys, huge line, CR-only, depth bomb, ANSI/bidi/HTML, fake JSONL | `test_ingest_vault::test_hostile_lines...` |
 | Injection | flagged records change nothing about the decision | `test_flag_is_integrity_warning_only...` |
 | Vault | raw/derived/manifest/chain/checkpoint tamper detected; vault failure -> 0 plans | `test_ingest_vault::*` |
+| Crash recovery | crash after apply -> observed, never re-applied; before apply -> FAILED, needs fresh approval; interrupted canary -> CANARY_FAILED | `test_reliability::test_crash_*`, `test_startup_fails_safe...` |
+| SQLite | 4 processes writing concurrently, WAL + synchronous=FULL, FK on, integrity check, online backup | `test_multi_process_wal_writers...`, `test_integrity_check_and_online_backup` |
+| Operator auth | no PIN / wrong PIN / unknown operator -> no receipt; PIN stored scrypt-hashed | `test_operator_pin_scrypt_fail_closed`, `test_cli_approve_requires_pin` |
+| Key hygiene | private key with group/other access refused | `test_loose_private_key_permissions_refused` |
 | Abstention | dead metrics -> 0 plans; botnet -> escalate, 0 writes | `test_scenarios::test_dead_metrics...`, `test_distributed_botnet...` |
 
 "Fails safely" here means: 0 unauthorized state changes on the target in these tests (`env.mutations() == 0`), plus the report's `state_changes_without_valid_receipt`.
@@ -60,6 +68,9 @@ Python 3.11+. Optional `pip install cryptography` (faster Ed25519). Without it a
 - Evaluation is a deterministic policy engine on synthetic data. Held-out seeds (101-105) were not inspected while tuning, but they come from the same generator, so this measures the policy against its own data model, not the real world.
 - The canary reports synthetic-probe criteria only. `CANARY_WINDOW_SECONDS` below 5 is an accelerated demo mode and must be disclosed on screen.
 - The external vault checkpoint is on the same disk; it does not defend against full host compromise.
+- Gate 1 authenticates the operator with a local PIN (scrypt) plus an allowlist and a plan-hash confirmation. It is a CLI on the same host, so anyone who controls the host account that holds the action key can mint receipts. There is no web page, so no CSRF surface.
+- IPv6 address budget is counted in /64 units (a /56 weighs 256).
+- Reconcile never re-applies an action. After a crash the receipt stays consumed, so a retry needs a fresh human approval.
 - Test suite takes minutes, not seconds, because each scenario ingests 10k+ lines.
 - TrueForge integration (Gate 2 events, approval/resume sequence, sub-agent scoping, SKILL.md loading, saved-agent export) is NOT verified. See `trueforge/PHASE0.md`.
 - `requirements.txt` has no hashes (no network when written). Run `pip-compile --generate-hashes` and `npm ci` from a lockfile on a networked machine.
