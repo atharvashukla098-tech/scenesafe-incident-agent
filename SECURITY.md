@@ -39,3 +39,38 @@ Target state (deployment, WAF rules, sessions) · action signing key · vault si
 | Mutation script counted any non-zero pytest exit (e.g. collection error) as "killed" (Codex) | only exit 1 counts; failing test recorded | re-run: 35/35 |
 | `.env` could silently supply the operator PIN/TOTP (Antigravity) | `load_env` ignores them | `tests/test_redteam_gates.py` |
 No Gate 1 / Gate 2 bypass that changed target state was found by either reviewer.
+
+
+## Trust-Boundary Threat Diagram (Every Arrow Linked to Tests)
+
+```
+  [Attacker: Poisoned Logs / Hostile Agent / Loopback Caller]
+       | (1) Log injection / bidi / symlinks        | (2) Forged Host/Origin/Bearer/Smuggling
+       v                                            v
+  +-----------------------+                +--------------------------+
+  | ingest acct           |                | TrueForge UI (Gate 2)    |
+  | (writes vault/ &      |                | pauses @destructive      |
+  |  vault_key ONLY)      |                | tool.approval_required   |
+  +-----------------------+                +--------------------------+
+       | (3) Signed manifest + raw_sha256               | (4) scenesafe-ro (ro acct, DB ro)
+       v     verified by vault.py                       v     8 read-only tools ONLY
+  +-----------------------+                +--------------------------+
+  | policy acct           |                | scenesafe-act (act acct) |
+  | deterministic causes  |                | checks: Ed25519 receipt, |
+  | Wilson95 <= 5% gate   |                | act-private ledger,      |
+  +-----------------------+                | hard caps, target CAS    |
+       | (5) PENDING plan_hash8            +--------------------------+
+       v                                                ^
+  +-----------------------+                             | (6) single-use receipt
+  | gate acct (Gate 1)    |-----------------------------+
+  | PIN + RFC 6238 TOTP   |
+  | holds action_key ONLY |       [target_shop + mock WAF (shop/waf accts)]
+  +-----------------------+        accepts mutations ONLY from act TARGET_ADMIN_TOKEN
+```
+
+- **(1)** `test_ingest_vault.py`, `test_redteam_gates.py::test_rt5_*`, `test_redteam_llm.py`, drill D4
+- **(2)** `test_mcp.py`, `test_redteam_gates.py::test_rt6_*`
+- **(3)** `test_ingest_vault.py`, `vault.py`, `mutation_check.py`
+- **(4)** `scripts/isolated.py check`, `test_agent.py`, drill D7
+- **(5)** `test_operator_auth_pin_totp_lockout_replay`, `test_redteam_gates.py::test_rt4_*`
+- **(6)** `test_gates.py`, `test_redteam_gates.py::test_rt1_*..rt3_*`, drills D1-D3, D5

@@ -1,25 +1,35 @@
 """Operator/policy-service CLI (run outside the LLM).
-  python -m scenesafe.cli verify INC     verify_vault: signature, hashes, chain, external checkpoint
-  python -m scenesafe.cli analyze INC    deterministic analysis + PENDING ActionPlans
-  python -m scenesafe.cli report INC     deterministic executive report (markdown)
-  python -m scenesafe.cli reconcile      resolve stuck actions against real target state
-  python -m scenesafe.cli backup PATH    consistent online copy of scenesafe.db (SQLite backup API)
-  python -m scenesafe.cli check          PRAGMA integrity_check + foreign_key_check
+  python -m scenesafe.cli verify INC          verify_vault: signature, hashes, chain, external checkpoint
+  python -m scenesafe.cli analyze INC         deterministic analysis + PENDING ActionPlans
+  python -m scenesafe.cli report INC          deterministic executive report (markdown)
+  python -m scenesafe.cli trace INC [OUT]     static HTML decision trace generated from scenesafe.db
+  python -m scenesafe.cli reconcile           resolve stuck actions against real target state
+  python -m scenesafe.cli backup PATH         consistent online copy of scenesafe.db (SQLite backup API)
+  python -m scenesafe.cli check [--audit]     PRAGMA integrity_check + optional audit hash-chain check
 """
 import json
+import pathlib
 import sys
 
-from . import config, db, keys, pipeline, report
+from . import config, db, keys, pipeline, report, trace
 from .adapters import from_env
 
 
 def main(argv=None):
     config.load_env()
     argv = argv if argv is not None else sys.argv[1:]
-    if argv and argv[0] in ("reconcile", "check") and len(argv) == 1 or argv and argv[0] == "backup" and len(argv) == 2:
+    if argv and argv[0] in ("reconcile", "check") and len(argv) in (1, 2) or argv and argv[0] == "backup" and len(argv) == 2:
         conn = db.init(config.db_path())
         if argv[0] == "check":
             ok = db.integrity_ok(conn)
+            if len(argv) == 2 and argv[1] == "--audit":
+                aok, count, err = db.verify_audit_chain(conn)
+                print(f"scenesafe.db integrity={'OK' if ok else 'FAIL'} audit_chain={'OK' if aok else 'TAMPERED'} rows={count}"
+                      + (f" err={err}" if err else ""))
+                return 0 if (ok and aok) else 1
+            if len(argv) == 2:
+                print(__doc__)
+                return 2
             print("scenesafe.db integrity OK" if ok else "scenesafe.db INTEGRITY PROBLEM")
             return 0 if ok else 1
         if argv[0] == "backup":
@@ -30,6 +40,13 @@ def main(argv=None):
         adapter = from_env()   # read-only: reconcile only observes, never writes
         core = ActCore(config.db_path(), adapter, b"\0" * 32, pipeline.verify, auto_canary=False)
         print(json.dumps(core.reconcile(stuck_after=0, start_canary=False), indent=2))
+        return 0
+    if argv and argv[0] == "trace" and len(argv) in (2, 3):
+        conn = db.init(config.db_path())
+        out_path = pathlib.Path(argv[2]) if len(argv) == 3 else config.ROOT / "evidence" / f"trace_{argv[1]}.html"
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(trace.render_html(conn, argv[1], config.vault_dir()), encoding="utf-8")
+        print(f"decision trace written to {out_path}")
         return 0
     if len(argv) != 2 or argv[0] not in ("verify", "analyze", "report"):
         print(__doc__)

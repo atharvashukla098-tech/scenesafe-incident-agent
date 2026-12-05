@@ -1,4 +1,4 @@
-.PHONY: setup seed manifest stack test scan
+.PHONY: setup seed manifest stack test scan proof challenge
 
 setup:
 	python scripts/bootstrap.py
@@ -19,3 +19,9 @@ test:
 
 scan:
 	python scripts/secret_scan.py --all
+
+proof:
+	python scripts/proof.py
+
+challenge:
+	python scripts/challenge.py
