@@ -7,6 +7,8 @@ pauses for a human decision that shows the exact typed arguments. It is NOT True
 """
 import json
 import pathlib
+import time
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -111,12 +113,23 @@ def _chat(messages, tools):
     base = config.get("LLM_BASE_URL", "").rstrip("/")
     if not base:
         raise RuntimeError("set LLM_BASE_URL (e.g. http://127.0.0.1:11434/v1) and LLM_MODEL")
-    body = {"model": config.get("LLM_MODEL", ""), "messages": messages, "tools": tools, "temperature": 0}
-    req = urllib.request.Request(base + "/chat/completions", data=json.dumps(body).encode(), method="POST",
-                                 headers={"Content-Type": "application/json",
-                                          "Authorization": f"Bearer {config.get('LLM_API_KEY', 'none')}"})
-    with urllib.request.urlopen(req, timeout=120) as r:
-        return json.loads(r.read())
+    body = {"model": config.get("LLM_MODEL", ""), "messages": messages, "temperature": 0}
+    if tools:
+        body["tools"] = tools
+    payload = json.dumps(body).encode()
+    headers = {"Content-Type": "application/json",
+               "Authorization": f"Bearer {config.get('LLM_API_KEY', 'none')}"}
+    tries = 7   # free-tier quotas are per minute: back off up to 60s, then give up loudly
+    for attempt in range(tries):
+        req = urllib.request.Request(base + "/chat/completions", data=payload, method="POST", headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 503) or attempt == tries - 1:
+                raise
+            wait = int(e.headers.get("Retry-After") or (2 ** (attempt + 1)))
+            time.sleep(min(max(wait, 10 * (attempt + 1)), 60))
 
 
 def run_llm_agent(system, user, client, approve_cb, transcript, iteration_limit=ITERATION_LIMIT):
@@ -129,7 +142,7 @@ def run_llm_agent(system, user, client, approve_cb, transcript, iteration_limit=
         for k in usage:
             usage[k] += (resp.get("usage") or {}).get(k, 0)
         msg = resp["choices"][0]["message"]
-        messages.append({k: v for k, v in msg.items() if k in ("role", "content", "tool_calls")})
+        messages.append({k: v for k, v in msg.items() if k in ("role", "content", "tool_calls", "extra_content")})
         calls = msg.get("tool_calls") or []
         if not calls:
             transcript.append({"llm_final": msg.get("content"), "usage": usage, "usage_source": "provider-reported"})
