@@ -9,7 +9,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from scenesafe import config, db, forensics, ingest, pipeline
+from scenesafe import config, forensics, ingest
 
 COMBINED_RE = re.compile(
     r'^(?P<ip>\S+) \S+ \S+ \[(?P<ts>[^\]]+)\] "(?P<method>\S+) (?P<route>\S+) [^"]+" (?P<status>\d{3}) \S+ "[^"]*" "(?P<ua>[^"]*)"'
@@ -57,7 +57,6 @@ def main():
     (ev_dir / "events.jsonl").write_text(
         "\n".join(json.dumps({"raw_line": ln}) for ln in SAMPLE_LINES) + "\n", encoding="utf-8"
     )
-    seed_bytes = (ROOT / "keys/vault_ed25519.key").read_text().strip()
     from scenesafe import keys
     ingest.ADAPTERS[CombinedLogAdapter.name] = CombinedLogAdapter
     manifest = ingest.ingest(

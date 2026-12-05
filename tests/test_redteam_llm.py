@@ -2,7 +2,6 @@
 import json
 
 from scenesafe import config, pipeline
-from scenesafe.agent import harness
 from target_shop import generator
 
 

@@ -4,7 +4,6 @@ and optional live LLM check, hashes all evidence files, writes PROOF.md, and sig
 import datetime
 import hashlib
 import json
-import os
 import pathlib
 import subprocess
 import sys
@@ -12,7 +11,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from scenesafe import config, db, keys
+from scenesafe import config, keys
 
 
 def _run(name, cmd, env=None):

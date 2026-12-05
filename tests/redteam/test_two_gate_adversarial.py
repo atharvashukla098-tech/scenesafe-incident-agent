@@ -1,7 +1,7 @@
 ﻿"""Adversarial Gate 1 / Gate 2 regressions. Synthetic test target only."""
 import json
 
-from scenesafe import config, db, pipeline
+from scenesafe import config, db
 
 
 def test_forged_receipt_cannot_change_target(env):
@@ -74,6 +74,7 @@ def test_operator_lock_symlink_does_not_touch_victim_permissions(tmp_path, monke
     """Path-trick probe: attacker-controlled .lock symlink must not chmod its target."""
     import os
     import stat
+
     from scenesafe import operator_auth
 
     operators = tmp_path / "operators.json"
@@ -98,8 +99,10 @@ def test_evidence_incident_directory_swap_cannot_escape_root(tmp_path, monkeypat
     """Attempt a symlink swap after validation but before opening events.jsonl."""
     import os
     from pathlib import Path
+
     import pytest
-    from scenesafe.ingest import _open_evidence, IngestError
+
+    from scenesafe.ingest import IngestError, _open_evidence
 
     root = tmp_path / "incidents"
     root.mkdir()
@@ -137,6 +140,7 @@ def test_evidence_incident_directory_swap_cannot_escape_root(tmp_path, monkeypat
 
 def test_totp_code_replay_and_bad_pin_lockout_are_not_bypassable(tmp_path, monkeypatch):
     import pytest
+
     from scenesafe import operator_auth as oa
 
     monkeypatch.setenv("OPERATORS_FILE", str(tmp_path / "operators.json"))

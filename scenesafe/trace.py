@@ -19,10 +19,13 @@ def render_html(conn, incident_id, vault_dir=None):
     plan_ids = [p["plan_id"] for p in plans]
     receipts = []
     actions = []
-    if plan_ids:
-        ph = ",".join("?" for _ in plan_ids)
-        receipts = [dict(r) for r in conn.execute(f"SELECT * FROM receipts WHERE plan_id IN ({ph}) ORDER BY issued_at", plan_ids).fetchall()]
-        actions = [dict(r) for r in conn.execute(f"SELECT * FROM actions WHERE plan_id IN ({ph}) ORDER BY created_at", plan_ids).fetchall()]
+    for pid in plan_ids:
+        receipts.extend(
+            dict(r) for r in conn.execute("SELECT * FROM receipts WHERE plan_id=? ORDER BY issued_at", (pid,)).fetchall()
+        )
+        actions.extend(
+            dict(r) for r in conn.execute("SELECT * FROM actions WHERE plan_id=? ORDER BY created_at", (pid,)).fetchall()
+        )
     canary = conn.execute("SELECT * FROM canary WHERE incident_id=?", (incident_id,)).fetchone()
     windows = [dict(r) for r in conn.execute("SELECT * FROM canary_windows WHERE incident_id=? ORDER BY idx", (incident_id,)).fetchall()]
     audit_ok, audit_count, audit_err = db.verify_audit_chain(conn)

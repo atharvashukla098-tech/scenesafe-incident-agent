@@ -4,7 +4,6 @@ and streams live audit rejections + target mutation count for 10 minutes."""
 import argparse
 import http.client
 import json
-import os
 import pathlib
 import subprocess
 import sys

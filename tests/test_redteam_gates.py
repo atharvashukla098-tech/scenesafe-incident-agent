@@ -2,7 +2,6 @@
 import http.client
 import json
 import os
-import pathlib
 import socket
 import threading
 
