@@ -3,7 +3,7 @@
 Each row breaks one safety guard in a scratch copy of the code and runs the tests that should protect it.
 KILLED = the tests caught the broken guard (good). SURVIVED = the guard is not protected (bad).
 
-**35/35 mutants killed** in 54s.
+**35/35 mutants killed** in 55s.
 
 | Broken guard | File | Verdict | Test result |
 |---|---|---|---|
