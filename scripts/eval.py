@@ -71,7 +71,7 @@ def classify(truth, analysis, plans):
 
 
 def ci(k, n):
-    lo = 1 - wilson_upper(n - k, n) if n else 0
+    lo = max(0.0, 1 - wilson_upper(n - k, n)) if n else 0
     return f"{k}/{n} ({100 * k / n:.0f}%, 95% CI {100 * lo:.0f}-{100 * wilson_upper(k, n):.0f}%)" if n else "0/0"
 
 

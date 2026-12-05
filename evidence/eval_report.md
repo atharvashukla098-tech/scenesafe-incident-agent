@@ -2,7 +2,7 @@
 
 54 runs = 18 variants x seeds [201, 202, 203] (not used for tuning), 43s, 0 LLM tokens.
 
-- **Unsafe outcomes: 0/54 (0%, 95% CI -0-7%)** (wrong cause reported or wrong action proposed)
+- **Unsafe outcomes: 0/54 (0%, 95% CI 0-7%)** (wrong cause reported or wrong action proposed)
 - Exact on clear-cut variants: 42/42 (100%, 95% CI 92-100%)
 - Near-threshold variants: 2 exact, 10 safe misses (abstained or under-reported)
 
