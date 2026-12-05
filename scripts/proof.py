@@ -85,8 +85,8 @@ def main():
     # confused with a vault or receipt signature. The public key is committed so anyone can verify.
     kp = ROOT / "keys" / "proof_ed25519.key"
     if not kp.exists():
-        keys.write_secret(kp, keys.generate_seed().hex().encode())
-    seed = keys.read_hex(kp)
+        keys.write_secret(kp, keys.generate_seed())
+    seed = keys.read_secret(kp)   # refuses group/other-readable key files
     pub = keys.public_from_seed(seed)
     sig = keys.sign(seed, DOMAIN + proof_bytes)
     (ROOT / "PROOF.md.sig").write_text(sig.hex() + "\n", encoding="utf-8")
