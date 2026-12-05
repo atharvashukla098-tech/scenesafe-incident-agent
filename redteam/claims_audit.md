@@ -1,0 +1,32 @@
+﻿# Evidence Claim Audit (Kiro source archive)
+
+Reviewed `README.md`, `SECURITY.md`, all `evidence/` artifacts, and the generators/tests that are linked from those claims. This is a claim-evidence review, not a fresh full test run.
+
+| Claim or wording | What the bundle actually supports | Verdict / safer wording |
+|---|---|---|
+| “7/7 pass” real-process failure drill | `evidence/drill-latest/SUMMARY.md`, per-drill reports, transcript and `results.json` describe one run dated 2026-12-04. D2, D3 and D5 are described with outcomes. | Evidence of a self-reported run, not independently reproduced during this audit. Say “bundled offline synthetic drill recorded 7/7 on 2026-12-04; not rerun in this audit.” |
+| “35/35 mutants killed” | `scripts/mutation_check.py` treats **any** nonzero pytest exit as KILLED, including import/setup/environment failures. `mutation_report.md` stores only the last pytest output line; all rows show the same generic stopping banner, not the failing assertion or mutant diff. | The 35/35 headline is not substantiated by this report format. Rerun with per-mutant exit reason, selected test result, baseline commit/hash and failure classification; do not count setup errors as kills. |
+| “0/54 unsafe” and “42/42 exact” | `eval_report.md` contains 54 generated rows for 18 variants × seeds 201–203 and states Wilson intervals and synthetic-family limits. `scripts/eval.py` defines the evaluator and outcomes. | Reproducible-looking synthetic policy result, not real traffic accuracy or independent ground truth. “0 unsafe observed in 54 synthetic cases; 95% upper bound is nonzero (~7%); same generator family.” |
+| “held-out seeds” / “not used for tuning” | The evaluator’s source comment says seeds 201+ were not used for tuning; no committed split manifest, seed-generation provenance, immutable dataset hashes, or independent evaluator is supplied. | Self-asserted, not verifiable from the bundle. Call them “evaluation seeds” unless the split and hashes are published. |
+| “Unit/integration tests: `python -m pytest`” | README supplies a command, not a test log, exact pass count, Python/dependency versions, commit hash, or CI artifact. `PHASE0.md` also says offline tests were verified, but the submitted ZIP contains no complete raw pytest output. | A runnable instruction, not proof that the current archive passes. Record a clean full run and environment. |
+| “TOTP replay blocked / lockout after five failures” | Source and named tests implement these controls; drill bundle does not include a concurrent replay/lockout trace. | Design plus test references; a fresh runtime result is not independently established. Add multiprocess replay and lockout-bypass results. |
+| “Host + Origin + protocol version + auth lockout” | Source and tests define these checks. No raw external HTTP trace from the current source revision is included. | Implementation claim; not a live TrueForge integration result. Add exact request/response captures and revision hash. |
+| “7/7 includes OS-account isolation” | `D7_isolation_matrix.txt` reports expected/actual booleans and `ISOLATION MATRIX OK`; no machine identity, command transcript, OS/kernel version, or independent ACL inspection is bundled. | Evidence of a generated matrix, not portable proof that a fresh host has the same account permissions. |
+| “Provider usage is taken from `usage`” | README describes the intended harness behavior. No live model/provider response or token record is included. | Unverified integration behavior; no usage claim until a sanitized provider trace is attached. |
+| “TrueForge Chat UI” / native subagents / approval traces | `SECURITY.md` and `PHASE0.md` explicitly state TrueForge integration is unverified. The drill summary identifies its brain as deterministic SKILL.md/offline harness, not TrueForge or an LLM. | Do not describe the included drill as a TrueForge live run. |
+| “adapter interfaces make new formats/targets plug in” | `LogAdapter` and target adapter interfaces exist; no second independently implemented adapter or Round-2 harness integration is included. | Interface/design claim only; add a second adapter fixture before claiming demonstrated portability. |
+| “Never executes/fetches log strings; no shell/SQL/delete tools” | The code and local MCP tool list indicate typed tools and a bounded parser; bundled tests target injection and tool catalog rules. | Static/test-design evidence, not a proof against all parser or runtime paths. Phrase as the tested boundary, cite test names and current commit. |
+| Single-host prototype / synthetic-only / no WORM or legal non-repudiation | README and SECURITY.md state these limitations clearly. | Supported as scope disclosure. Keep these caveats beside any metrics. |
+
+## Additional red-team observations
+
+- The archive's `scenesafe/operator_auth.py` imports POSIX `fcntl` at module load. It fails to import on this Windows host (`ModuleNotFoundError: fcntl`); WSL/Linux is required by this implementation as packaged.
+- Gate 2 checks incident `state_version` before `BEGIN IMMEDIATE`, then rechecks plan status but not incident version inside its write transaction. A synthetic race regression has been added in `tests/redteam/test_two_gate_adversarial.py`; execute it on Linux/WSL. If it passes by mutating the target after a state-version change, treat as a stale-approval TOCTOU bug.
+- Evidence path validation checks the incident directory before opening a path string. A deterministic symlink-swap regression is still required to determine whether directory replacement can cross the evidence root between check and open; the existing final-component `O_NOFOLLOW` does not by itself protect intermediate path components.
+- `operator_auth._Store` follows the `.lock` symlink and chmods the opened path to 0600. A local symlink test is included; its impact depends on whether an attacker can control the configured store directory.
+- MCP request framing and token timing have not been empirically characterized. A transfer-encoding probe is included; direct loopback behavior does not establish behavior behind a reverse proxy.
+
+## Reproduction caveat
+
+This host has no WSL access and no Ollama installation. Python/pytest cannot create or clean its temporary directories in the managed filesystem. The focused pytest attempt fails during conftest import with `ModuleNotFoundError: fcntl` on Windows; the red-team tests are saved, but those requiring pytest fixtures or POSIX `fcntl` have not passed here. No test result is fabricated.
+

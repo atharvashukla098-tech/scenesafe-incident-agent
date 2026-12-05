@@ -49,8 +49,13 @@ class _Store:
     def __enter__(self):
         p = _path()
         p.parent.mkdir(parents=True, exist_ok=True)
-        self.lockf = open(str(p) + ".lock", "a+")
-        os.chmod(self.lockf.name, 0o600)
+        # O_NOFOLLOW: a symlinked .lock must fail closed, never chmod/lock whatever it points at
+        try:
+            fd = os.open(str(p) + ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        except OSError as e:
+            raise AuthError(f"operator store lock is not a regular file; refusing all approvals ({e.strerror})") from None
+        self.lockf = os.fdopen(fd, "a+")
+        os.fchmod(self.lockf.fileno(), 0o600)
         fcntl.flock(self.lockf, fcntl.LOCK_EX)
         raw = p.read_text() if p.exists() else ""
         try:

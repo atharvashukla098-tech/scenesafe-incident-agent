@@ -20,7 +20,10 @@ def load_env(path=None):
         if not line or line.startswith("#") or "=" not in line:
             continue
         k, v = line.split("=", 1)
-        os.environ.setdefault(k.strip(), v.strip())
+        key = k.strip()
+        if key in ("SCENESAFE_OPERATOR_PIN", "SCENESAFE_OPERATOR_TOTP"):
+            continue
+        os.environ.setdefault(key, v.strip())
 
 
 def get(name, default=None):

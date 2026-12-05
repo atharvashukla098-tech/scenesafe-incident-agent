@@ -139,7 +139,13 @@ def run(name, rel, orig, mut, selector):
         p = subprocess.run(cmd, cwd=tmp / "r", capture_output=True, text=True, timeout=600)
         if "no tests ran" in p.stdout or " deselected" in p.stdout and " passed" not in p.stdout and " failed" not in p.stdout:
             return "BROKEN_MUTANT", "selector matched no tests"
-        return ("KILLED" if p.returncode != 0 else "SURVIVED"), p.stdout.strip().splitlines()[-1] if p.stdout.strip() else ""
+        lines = p.stdout.strip().splitlines()
+        if p.returncode == 0:
+            return "SURVIVED", lines[-1] if lines else ""
+        if p.returncode != 1:   # 2=interrupted/collection error, 3=internal, 4=usage, 5=no tests: not a real kill
+            return "BROKEN_MUTANT", f"pytest exit {p.returncode} (not a test failure): {lines[-1] if lines else ''}"
+        failed = next((ln for ln in lines if ln.startswith("FAILED ")), "")
+        return "KILLED", (failed or (lines[-1] if lines else ""))[:160]
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

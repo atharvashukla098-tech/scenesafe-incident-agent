@@ -28,4 +28,14 @@ Target state (deployment, WAF rules, sessions) · action signing key · vault si
 - **Same-disk checkpoint**: detects vault tampering by a process that cannot write the checkpoint; not a WORM or legal non-repudiation store.
 - **Pure-Python Ed25519 fallback** is not constant-time. Install `cryptography` for any non-demo use.
 - **Detection thresholds** are tuned on synthetic data from one generator family. Real traffic will need recalibration; the eval grid measures the policy against its own data model.
-- **TrueForge integration** is not verified in this repo (no network in the build sandbox). The offline harness proves the MCP contract and approval semantics, not TrueForge's runtime.
+- **TrueForge integration** is partially verified (see README "Honest limits"); per-call approval pause/resume is not.
+
+## Independent red-team findings (fixed)
+| Finding (reported by) | Fix | Regression test |
+|---|---|---|
+| Gate 2 checked `incidents.state_version` before the write transaction but not inside it (Codex) | re-checked under `BEGIN IMMEDIATE`, rejects 409 `state_version_stale` | `tests/redteam/test_two_gate_adversarial.py::test_incident_state_change_between_gate2_precheck_and_write_txn_fails_closed` |
+| Operator store followed a symlinked `.lock` and chmod-ed its target (Codex) | `O_NOFOLLOW` open + `fchmod`; symlinked lock refuses all approvals | `...::test_operator_lock_symlink_does_not_touch_victim_permissions` |
+| Evidence dir swapped for a symlink after the path check let a read escape the evidence root (Codex probe, confirmed in WSL) | open dir `O_DIRECTORY|O_NOFOLLOW`, inode check, open file via `dir_fd` | `...::test_evidence_incident_directory_swap_cannot_escape_root` |
+| Mutation script counted any non-zero pytest exit (e.g. collection error) as "killed" (Codex) | only exit 1 counts; failing test recorded | re-run: 35/35 |
+| `.env` could silently supply the operator PIN/TOTP (Antigravity) | `load_env` ignores them | `tests/test_redteam_gates.py` |
+No Gate 1 / Gate 2 bypass that changed target state was found by either reviewer.

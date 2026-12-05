@@ -194,10 +194,20 @@ def _open_evidence(evidence_root, incident_id):
     d = root / incident_id
     if d.is_symlink() or not d.is_dir() or d.resolve().parent != root:
         raise IngestError("incident dir missing, symlinked, or outside evidence root")
-    fpath = d / "events.jsonl"
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
     try:
-        fd = os.open(fpath, flags)
+        if os.open in os.supports_dir_fd and hasattr(os, "O_DIRECTORY"):
+            # Pin the directory itself (no-follow), then open the file relative to that fd. A dir swapped for a
+            # symlink after the checks above makes the dir open fail, so the read can never leave the root.
+            dfd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | nofollow)
+            try:
+                if os.fstat(dfd).st_ino != os.lstat(d).st_ino:
+                    raise IngestError("incident dir changed during open")
+                fd = os.open("events.jsonl", os.O_RDONLY | nofollow, dir_fd=dfd)
+            finally:
+                os.close(dfd)
+        else:
+            fd = os.open(d / "events.jsonl", os.O_RDONLY | nofollow)
     except OSError as e:
         raise IngestError(f"cannot open evidence file (symlink or missing): {e}") from e
     try:

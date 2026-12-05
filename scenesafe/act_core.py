@@ -258,6 +258,10 @@ class ActCore:
             cur = conn.execute("SELECT status FROM plans WHERE plan_id=?", (plan_id,)).fetchone()["status"]
             if cur != "APPROVED":
                 raise Reject(403 if cur == "DENIED" else 409, "plan_denied" if cur == "DENIED" else f"plan_not_executable:{cur}")
+            # re-check inside the write lock: the incident may have changed since the unlocked check above
+            sv = conn.execute("SELECT state_version FROM incidents WHERE incident_id=?", (plan["incident_id"],)).fetchone()
+            if sv is None or sv["state_version"] != plan["expected_state_version"]:
+                raise Reject(409, "state_version_stale")
             self._ledger_consume(receipt_id, rc["nonce"], now, "executed")   # fails closed on any replay
             conn.execute("INSERT INTO consumed_receipts VALUES(?,?,?)", (receipt_id, now, "executed"))
             db.set_plan_status(conn, plan_id, "EXECUTING")
