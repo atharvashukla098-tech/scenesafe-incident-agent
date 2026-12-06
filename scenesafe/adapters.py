@@ -108,8 +108,16 @@ class DockerTargetAdapter(TargetAdapter):
         if cur["current_deployment_id"] != args["current_deployment_id"]:
             raise TargetRejected(409, "deployment_cas_mismatch")
         target = args["target_previous_deployment_id"]
+        image = args.get("target_image") or self._docker("inspect", "--format", "{{.Config.Image}}", self.container)
+        cmd_raw = self._docker("inspect", "--format", "{{json .Config.Cmd}}", self.container)
+        cmd = json.loads(cmd_raw) if cmd_raw and cmd_raw != "null" else []
         self._docker("rm", "-f", self.container)
-        self._docker("run", "-d", "--name", self.container, "--label", f"scenesafe.deployment_id={target}", target)
+        run_args = ["run", "-d", "--name", self.container, "--label", f"scenesafe.deployment_id={target}"]
+        if args.get("target_artifact_sha256"):
+            run_args += ["--label", f"scenesafe.build_sha={args['target_artifact_sha256']}"]
+        run_args.append(image)
+        run_args.extend(cmd)
+        self._docker(*run_args)
         self._mutations += 1
         return {"ok": True, "current_deployment_id": target}
 
