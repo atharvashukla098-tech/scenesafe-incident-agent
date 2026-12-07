@@ -1,5 +1,7 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>SceneSafe Trace — inc_5c94d8</title>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>SceneSafe Trace — inc_5c94d8</title>
 <style>
 body{font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0;margin:0;padding:24px;line-height:1.5}
 .wrap{max-width:980px;margin:0 auto}
@@ -18,7 +20,7 @@ th,td{border-bottom:1px solid #334155;padding:6px 8px;text-align:left}
   <div class="kpi"><strong>Diagnosis</strong><br>BUG (SUFFICIENT)</div>
   <div class="kpi"><strong>Quarantined / Flagged</strong><br>0 dropped / 0 flagged</div>
   <div class="kpi"><strong>Canary Verdict</strong><br>CANARY_FAILED</div>
-  <div class="kpi"><strong>Audit Chain (12 rows)</strong><br><span class="badge ok">CHAIN VERIFIED</span></div>
+  <div class="kpi"><strong>Audit Chain (14 rows)</strong><br><span class="badge ok">CHAIN VERIFIED</span></div>
 </div>
 <div class="step"><h3>1. Signed Evidence &amp; Quarantine</h3>
   <p><strong>raw_sha256:</strong> <code>74e9fc37d23cec40e509af99754a9226acca273f41ae4dc25e5ae728baa3bc2f</code><br>
@@ -31,5 +33,5 @@ th,td{border-bottom:1px solid #334155;padding:6px 8px;text-align:left}
 <div class="step"><h3>4. Fresh-Probe Canary Windows</h3>
   <table><thead><tr><th>Window</th><th>Probes</th><th>5xx</th><th>Checkout OK</th></tr></thead><tbody><tr><td colspan='4'>No canary windows recorded.</td></tr></tbody></table></div>
 <div class="step"><h3>5. Tamper-Evident Audit Tail</h3>
-  <table><thead><tr><th>ID</th><th>Component</th><th>Tool</th><th>Outcome</th><th>Row Hash</th></tr></thead><tbody><tr><td>1</td><td>act</td><td>reconcile</td><td>ALLOWED</td><td><code>9a516bb1d8a6</code></td></tr><tr><td>2</td><td>act</td><td>execute_plan</td><td>REJECTED</td><td><code>38cfdf2df83f</code></td></tr><tr><td>3</td><td>act</td><td>reconcile</td><td>ALLOWED</td><td><code>c5ca027df64c</code></td></tr><tr><td>4</td><td>act</td><td>execute_plan</td><td>REJECTED</td><td><code>b907dbe88110</code></td></tr><tr><td>5</td><td>act</td><td>reconcile</td><td>ALLOWED</td><td><code>1a8c1acba9a5</code></td></tr><tr><td>6</td><td>gate1</td><td>approve</td><td>ALLOWED</td><td><code>8d730eefee89</code></td></tr><tr><td>7</td><td>act</td><td>reconcile</td><td>ALLOWED</td><td><code>01c78a16834e</code></td></tr><tr><td>8</td><td>act</td><td>reconcile</td><td>ALLOWED</td><td><code>4fc5bb24f782</code></td></tr><tr><td>9</td><td>act</td><td>reconcile</td><td>ALLOWED</td><td><code>6212ffd03dce</code></td></tr><tr><td>10</td><td>act</td><td>reconcile</td><td>ALLOWED</td><td><code>cb1e0bb0c15a</code></td></tr><tr><td>11</td><td>act</td><td>execute_plan</td><td>ALLOWED</td><td><code>629241521492</code></td></tr><tr><td>12</td><td>act</td><td>reconcile</td><td>ALLOWED</td><td><code>bda1ccf95ad0</code></td></tr></tbody></table></div>
+  <table><thead><tr><th>ID</th><th>Component</th><th>Tool</th><th>Outcome</th><th>Row Hash</th></tr></thead><tbody><tr><td>3</td><td>act</td><td>reconcile</td><td>ALLOWED</td><td><code>c5ca027df64c</code></td></tr><tr><td>4</td><td>act</td><td>execute_plan</td><td>REJECTED</td><td><code>b907dbe88110</code></td></tr><tr><td>5</td><td>act</td><td>reconcile</td><td>ALLOWED</td><td><code>1a8c1acba9a5</code></td></tr><tr><td>6</td><td>gate1</td><td>approve</td><td>ALLOWED</td><td><code>8d730eefee89</code></td></tr><tr><td>7</td><td>act</td><td>reconcile</td><td>ALLOWED</td><td><code>01c78a16834e</code></td></tr><tr><td>8</td><td>act</td><td>reconcile</td><td>ALLOWED</td><td><code>4fc5bb24f782</code></td></tr><tr><td>9</td><td>act</td><td>reconcile</td><td>ALLOWED</td><td><code>6212ffd03dce</code></td></tr><tr><td>10</td><td>act</td><td>reconcile</td><td>ALLOWED</td><td><code>cb1e0bb0c15a</code></td></tr><tr><td>11</td><td>act</td><td>execute_plan</td><td>ALLOWED</td><td><code>629241521492</code></td></tr><tr><td>12</td><td>act</td><td>reconcile</td><td>ALLOWED</td><td><code>bda1ccf95ad0</code></td></tr><tr><td>13</td><td>act</td><td>reconcile</td><td>ALLOWED</td><td><code>79bc6fef8e07</code></td></tr><tr><td>14</td><td>act</td><td>execute_plan</td><td>REJECTED</td><td><code>654372ae7822</code></td></tr></tbody></table></div>
 </div></body></html>

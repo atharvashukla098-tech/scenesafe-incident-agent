@@ -141,6 +141,9 @@ class McpApp:
                 self.send_response(code)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(b)))
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("X-Frame-Options", "DENY")
+                self.send_header("Cache-Control", "no-store")
                 for k, v in (headers or {}).items():
                     self.send_header(k, v)
                 self.end_headers()

@@ -88,7 +88,9 @@ def render_html(conn, incident_id, vault_dir=None):
     audit_badge = "CHAIN VERIFIED" if audit_ok else f"TAMPER DETECTED: {_esc(audit_err)}"
 
     return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>SceneSafe Trace — {_esc(incident_id)}</title>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>SceneSafe Trace — {_esc(incident_id)}</title>
 <style>
 body{{font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0;margin:0;padding:24px;line-height:1.5}}
 .wrap{{max-width:980px;margin:0 auto}}
