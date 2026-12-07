@@ -100,11 +100,12 @@ def _login(conn, name, action, plan_id):
         print(f"REFUSED: {e}", file=sys.stderr)
         db.audit(conn, "gate1", action, name, "REJECTED", "operator_auth_failed", plan_id)
         return False
+    uid = getattr(os, "getuid", lambda: -1)()
     try:
         os_user = getpass.getuser()
     except (KeyError, OSError):
-        os_user = f"uid{os.getuid()}"     # numeric service account without a passwd entry
-    who = f"{name} (os_user={os_user}, uid={os.getuid()})"
+        os_user = f"uid{uid}"     # numeric service account without a passwd entry
+    who = f"{name} (os_user={os_user}, uid={uid})"
     db.audit(conn, "gate1", "login", name, "ALLOWED", who, plan_id)
     return True
 
