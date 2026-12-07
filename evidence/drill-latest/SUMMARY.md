@@ -1,6 +1,6 @@
 # SceneSafe failure drill: evidence bundle
 
-Run: 2026-12-06 00:14:23 UTC, duration 76s, host-local 127.0.0.1, synthetic data.
+Run: 2026-12-07 06:45:33 UTC, duration 97s, host-local 127.0.0.1, synthetic data.
 Agent brain: deterministic SKILL.md follower over the real MCP servers (offline harness, not TrueForge, not an LLM). Canary: ACCELERATED 1-second windows (real setting is 5s).
 
 **Result: 7/7 demonstrations passed.**
