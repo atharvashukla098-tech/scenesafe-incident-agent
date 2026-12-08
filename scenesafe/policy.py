@@ -9,7 +9,7 @@ import json
 from . import config, db
 from .canon import canonical, sha256_hex
 from .forensics import LIMIT_PER_MIN
-from .schemas import validate_action_args
+from .schemas import SchemaError, validate_action_args
 from .stats import collateral_gate
 
 RL_TTL, RL_RETRY_AFTER, BLOCK_TTL = 30, 30, 60
@@ -64,7 +64,11 @@ def build_plans(incident_id, analysis, ctx, evidence_sha, target_state, state_ve
              "prior_verified_outcomes": _prior(conn, signature([c["label"] for c in analysis["causes"]], action_type))
              if conn is not None else 0}
         if status == "PENDING":
-            validate_action_args(action_type, p["args"])
+            try:
+                validate_action_args(action_type, p["args"])
+            except SchemaError:   # log values the executor could never accept: escalate, never crash analysis
+                p.update(status="REQUIRES_ESCALATION", args={},
+                         counterfactual=cf + ["Evidence values do not fit the executable action schema: escalate."])
         p["plan_hash"] = plan_hash(p)
         plans.append(p)
 

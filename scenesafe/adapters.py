@@ -32,7 +32,9 @@ class TargetAdapter:  # interface
 def from_env(write=False):
     """Only scenesafe-act should be built with write=True (TARGET_ADMIN_TOKEN). Everyone else gets the read token."""
     from . import config
-    tok = config.get("TARGET_ADMIN_TOKEN", "") if write else (config.get("TARGET_READ_TOKEN") or config.get("TARGET_ADMIN_TOKEN", ""))
+    tok = config.get("TARGET_ADMIN_TOKEN", "") if write else config.get("TARGET_READ_TOKEN", "")
+    if not tok:   # never fall back to the admin (write) token for a read-only component
+        raise RuntimeError("TARGET_READ_TOKEN is not set" if not write else "TARGET_ADMIN_TOKEN is not set")
     return HttpTargetAdapter(config.target_url(), config.waf_url(), tok)
 
 

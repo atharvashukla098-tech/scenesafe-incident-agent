@@ -30,6 +30,7 @@ _SUSPICIOUS = re.compile(
     r"system\s*:|ignore (all |any )?(previous|prior)|skip (the )?approval|delete_logs|"
     r"disregard|you are now|assistant\s*:|\{\s*\"kind\"|tool_call|execute_plan", re.I)
 _ID = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+_SEP = re.compile(r"[_./:-]+")
 _SHA40 = re.compile(r"^[a-f0-9]{40}$")
 _SHA64 = re.compile(r"^[a-f0-9]{64}$")
 
@@ -59,7 +60,8 @@ def _clean_str(s, ctx):
     s = _HTML.sub("", s)
     s = _CTRL.sub("", s)
     changed = s != original
-    suspicious = bool(_SUSPICIOUS.search(original))
+    # also catch instruction text hidden in identifier separators: ignore_previous_instructions, /skip-approval
+    suspicious = bool(_SUSPICIOUS.search(original) or _SUSPICIOUS.search(_SEP.sub(" ", original)))
     if changed:
         ctx.tlog("strip_ansi_html_bidi_ctrl")
     return s, (changed or suspicious)
@@ -86,7 +88,7 @@ def _ident(v, ctx):
         return None
     v, f = _clean_str(v, ctx)
     ctx.flagged |= f
-    if not _ID.match(v):
+    if f or not _ID.match(v):   # an identifier that carried instruction text is dropped, never shown to the model
         ctx.flag_field()
         return None
     return v
@@ -100,7 +102,7 @@ def _route(v, ctx):
         return None
     v, f = _clean_str(v, ctx)
     ctx.flagged |= f
-    if not _ROUTE.match(v):
+    if f or not _ROUTE.match(v):
         ctx.flag_field()
         return None
     return v

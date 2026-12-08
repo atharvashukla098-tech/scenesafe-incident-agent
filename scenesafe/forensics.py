@@ -53,7 +53,9 @@ def analyze(records, trusted_proxies):
     t_max = max((r["ts"] for r in http + auth), default=0)
 
     expected_windows = max(1, (t_max - t_min) // 10)
-    coverage_pct = min(100, len({m["ts"] // 10 for m in metrics}) * 100 // expected_windows)
+    # only metric buckets INSIDE the http/auth incident window count; metrics from another period prove nothing
+    in_window = {m["ts"] // 10 for m in metrics if t_min <= m["ts"] <= t_max}
+    coverage_pct = min(100, len(in_window) * 100 // expected_windows) if (http or auth) else 0
     evidence_ok = coverage_pct >= MIN_METRIC_COVERAGE_PCT and len(http) >= MIN_HTTP
     contradictions, causes = [], []
 

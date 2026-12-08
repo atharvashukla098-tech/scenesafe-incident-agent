@@ -155,9 +155,10 @@ def run_llm_agent(system, user, client, approve_cb, transcript, iteration_limit=
                 args = None
             if args is None or name not in client.tools:
                 result = {"ok": False, "error": "invalid tool call"}
-            elif client.is_write(name) and name != "deny_plan" and not approve_cb(name, args):
+            elif client.is_write(name) and not approve_cb(name, args):   # EVERY write, incl. deny_plan, asks the human
                 result = {"ok": False, "error": "human denied this tool call; do not retry"}
-                client.call("deny_plan", {"plan_id": args.get("plan_id", "")}) if "plan_id" in args else None
+                if name == "execute_plan" and "plan_id" in args:   # controlled path: human rejected execution
+                    client.call("deny_plan", {"plan_id": args["plan_id"]})
             else:
                 result = client.call(name, args)
             messages.append({"role": "tool", "tool_call_id": tc["id"],

@@ -302,7 +302,14 @@ class ActCore:
         n_writes = conn.execute("SELECT COUNT(*) c FROM actions WHERE created_at>?", (now - 3600,)).fetchone()["c"]
         if n_writes >= MAX_WRITES_PER_HOUR:
             raise Reject(403, "cap_writes_per_hour")
-        if action_type != "block_ip_cidr":
+        if action_type not in ("block_ip_cidr", "enable_adaptive_rate_limit"):
+            return
+        # the active-rule cap is shared by EVERY WAF rule kind (blocks and rate limits)
+        rules = conn.execute("SELECT COUNT(*) c FROM leases WHERE status IN ('APPLYING','ACTIVE','UNKNOWN') "
+                             "AND expires_at>?", (now,)).fetchone()["c"]
+        if action_type == "enable_adaptive_rate_limit":
+            if rules + 1 > MAX_ACTIVE_RULES:
+                raise Reject(403, "cap_active_rules")
             return
         active = conn.execute("SELECT COUNT(*) c, COALESCE(SUM(addresses),0) a FROM leases WHERE kind='ip_block' "
                               "AND status IN ('APPLYING','ACTIVE','UNKNOWN') AND expires_at>?", (now,)).fetchone()
@@ -315,7 +322,7 @@ class ActCore:
             if net.version == 4 and t["prefix"] < MAX_V4_BREADTH or net.version == 6 and t["prefix"] < MAX_V6_BREADTH:
                 raise Reject(403, "cap_cidr_too_broad")
             total_new += weight(net)
-        if active["c"] + len(args["targets"]) > MAX_ACTIVE_RULES:
+        if rules + len(args["targets"]) > MAX_ACTIVE_RULES:
             raise Reject(403, "cap_active_rules")
         if active["a"] + total_new > MAX_TOTAL_ADDRESSES:
             raise Reject(403, "cap_total_addresses")
