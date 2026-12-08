@@ -38,7 +38,10 @@ Target state (deployment, WAF rules, sessions) · action signing key · vault si
 | Evidence dir swapped for a symlink after the path check let a read escape the evidence root (Codex probe, confirmed in WSL) | open dir `O_DIRECTORY|O_NOFOLLOW`, inode check, open file via `dir_fd` | `...::test_evidence_incident_directory_swap_cannot_escape_root` |
 | Mutation script counted any non-zero pytest exit (e.g. collection error) as "killed" (Codex) | only exit 1 counts; failing test recorded | re-run: 35/35 |
 | `.env` could silently supply the operator PIN/TOTP (Antigravity) | `load_env` ignores them | `tests/test_redteam_gates.py` |
-No Gate 1 / Gate 2 bypass that changed target state was found by either reviewer.
+| Round 2 (Codex) HIGH: a customer who logged in on a shared/NAT IP *before* that IP's failure burst was put in the revoke plan as "compromised", and revoke collateral was hard-coded 0 / ok | sessions judged by their own first-login time vs the IP's first failure; pre-burst sessions count as legitimate (and as block collateral); revoke collateral computed via the Wilson gate, abstains if not proven | `tests/redteam/test_codex_round2.py` (fails on old code) |
+| Round 2 (Codex) MEDIUM: operator store wrote a predictable `.tmp` with `O_TRUNC`; a planted hardlink/symlink would be overwritten | unique temp name, `O_EXCL|O_NOFOLLOW`, `fstat` regular file with 1 link, cleaned up on error | same file |
+| Round 2 (Codex) MEDIUM: `get_deploy_history` served vault records without verifying the vault (verify was a separate, prompt-ordered call) | the tool verifies the signed vault itself and serves only bytes identical before and after a successful verify | same file |
+No Gate 1 / Gate 2 bypass that changed target state was found by either reviewer. Round-2 findings still required both human gates to cause harm.
 
 
 ## Trust-Boundary Threat Diagram (Every Arrow Linked to Tests)

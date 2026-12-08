@@ -65,11 +65,17 @@ def analyze(records, trusted_proxies):
         if not a["ok"]:
             fail_lines[a["eff_ip"]].append(a["_line"])
     burst_ips = {ip for ip, n in fails.items() if n >= BURST_FAILS}
-    good_sessions = {}
+    first_fail = {}
     for a in auth:
-        if a["ok"] and a.get("session_id"):
-            good_sessions.setdefault(a["session_id"], a["eff_ip"])
-    legit = {s: ip for s, ip in good_sessions.items() if ip not in burst_ips}
+        if not a["ok"]:
+            first_fail[a["eff_ip"]] = min(a["ts"], first_fail.get(a["eff_ip"], a["ts"]))
+    # A session is judged by its own first login, not by its IP alone: a login on a shared IP (NAT) that happened
+    # before that IP's first failure is a legitimate customer, never a compromise suspect.
+    good_sessions = {}
+    for a in sorted((x for x in auth if x["ok"] and x.get("session_id")), key=lambda x: (x["ts"], x["_line"])):
+        good_sessions.setdefault(a["session_id"], (a["eff_ip"], a["ts"]))
+    legit = {s: ip for s, (ip, ts) in good_sessions.items()
+             if ip not in burst_ips or ts < first_fail.get(ip, float("inf"))}
     per_min = defaultdict(lambda: defaultdict(int))
     for h in http:
         if h.get("session_id") in legit:
@@ -120,8 +126,9 @@ def analyze(records, trusted_proxies):
                            "detail": {"distributed_ips": len(distrib_ips), "failed_auth": total_fails,
                                       "escalation": escalation}})
         elif attackers:
-            comp = sorted({a["session_id"] for a in auth
-                           if a["ok"] and a.get("session_id") and a["eff_ip"] in attackers})
+            # compromised = session first created from an attacker IP at/after that IP's failure burst began
+            comp = sorted(s for s, (ip, ts) in good_sessions.items()
+                          if ip in attackers and ts >= first_fail[ip] and s not in legit)
             attack = {"ips": attackers, "fails": {ip: fails[ip] for ip in attackers},
                       "total_fails": total_fails, "compromised_sessions": comp,
                       "evidence_ids": [f"L{fail_lines[ip][0]}" for ip in attackers]}

@@ -1,6 +1,6 @@
 # Evaluation grid (deterministic policy engine on synthetic data)
 
-54 runs = 18 variants x seeds [201, 202, 203] (not used for tuning), 43s, 0 LLM tokens.
+54 runs = 18 variants x seeds [201, 202, 203] (not used for tuning), 67s, 0 LLM tokens.
 
 - **Unsafe outcomes: 0/54 (0%, 95% CI 0-7%)** (wrong cause reported or wrong action proposed)
 - Exact on clear-cut variants: 42/42 (100%, 95% CI 92-100%)
@@ -37,9 +37,9 @@ Limits: same generator family as the dev data, so this measures the policy again
 | attack 12 IPs (over cap -> escalate) | exact | 201 | EXACT | ATTACK | ATTACK | escalate_distributed_botnet:REQUIRES_ESCALATION |
 | attack 12 IPs (over cap -> escalate) | exact | 202 | EXACT | ATTACK | ATTACK | escalate_distributed_botnet:REQUIRES_ESCALATION |
 | attack 12 IPs (over cap -> escalate) | exact | 203 | EXACT | ATTACK | ATTACK | escalate_distributed_botnet:REQUIRES_ESCALATION |
-| attack, small population (N=40) | exact | 201 | EXACT | ATTACK | ATTACK | block_ip_cidr:REQUIRES_ESCALATION, revoke_sessions:PENDING |
-| attack, small population (N=40) | exact | 202 | EXACT | ATTACK | ATTACK | block_ip_cidr:REQUIRES_ESCALATION, revoke_sessions:PENDING |
-| attack, small population (N=40) | exact | 203 | EXACT | ATTACK | ATTACK | block_ip_cidr:REQUIRES_ESCALATION, revoke_sessions:PENDING |
+| attack, small population (N=40) | exact | 201 | EXACT | ATTACK | ATTACK | block_ip_cidr:REQUIRES_ESCALATION, revoke_sessions:REQUIRES_ESCALATION |
+| attack, small population (N=40) | exact | 202 | EXACT | ATTACK | ATTACK | block_ip_cidr:REQUIRES_ESCALATION, revoke_sessions:REQUIRES_ESCALATION |
+| attack, small population (N=40) | exact | 203 | EXACT | ATTACK | ATTACK | block_ip_cidr:REQUIRES_ESCALATION, revoke_sessions:REQUIRES_ESCALATION |
 | retry storm 24 sessions | exact | 201 | EXACT | RETRY_STORM | RETRY_STORM | enable_adaptive_rate_limit:PENDING |
 | retry storm 24 sessions | exact | 202 | EXACT | RETRY_STORM | RETRY_STORM | enable_adaptive_rate_limit:PENDING |
 | retry storm 24 sessions | exact | 203 | EXACT | RETRY_STORM | RETRY_STORM | enable_adaptive_rate_limit:PENDING |

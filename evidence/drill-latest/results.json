@@ -199,18 +199,11 @@
     ]
   },
   {
-    "demo": "D7 one OS account per component (privilege matrix)",
-    "passed": true,
-    "checks": [
-      {
-        "check": "setup + seed as the ingest account",
-        "passed": true
-      },
-      {
-        "check": "every role can read/write exactly what it should (see D7_isolation_matrix.txt)",
-        "passed": true
-      }
-    ],
-    "notes": []
+    "demo": "D7 OS-account isolation",
+    "passed": null,
+    "checks": [],
+    "notes": [
+      "skipped: needs root (sudo python scripts/isolated.py setup && check)"
+    ]
   }
 ]

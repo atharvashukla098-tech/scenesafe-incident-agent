@@ -1,9 +1,9 @@
 """scenesafe-ro: read-only typed MCP tools. Holds no keys. Opens scenesafe.db read-only."""
 import json
+import pathlib
 import sys
 
 from . import config, db, report as report_mod
-from .ingest import load_derived
 from .mcp_http import McpApp, Tool
 from .schemas import obj, S
 
@@ -35,10 +35,19 @@ def build_ro_app(db_path, verify_evidence, vault_dir, tokens, port, manifest_pat
         return {"ok": True, "state": r["state"], "state_version": r["state_version"], "analysis": an}
 
     def deploy_history(a, c):
+        # Enforce verify-before-read on the server (not just in the prompt): read the bytes, verify the signed vault,
+        # re-read, and serve only bytes that were identical on both sides of a successful verification.
+        p = pathlib.Path(vault_dir) / a["incident_id"] / "derived.jsonl"
         try:
-            recs = [x for x in load_derived(vault_dir, a["incident_id"]) if x["kind"] == "deploy"]
+            before = p.read_bytes()
+            v = verify_evidence(a["incident_id"])
+            after = p.read_bytes()
         except OSError:
             return {"ok": False, "error": "unknown_incident"}
+        if not v["ok"] or before != after:
+            return {"ok": False, "error": "evidence_integrity_failed",
+                    "failed_checks": [k for k, x in v["checks"].items() if not x["ok"]] or ["changed_during_read"]}
+        recs = [x for x in (json.loads(ln) for ln in before.decode().splitlines() if ln) if x["kind"] == "deploy"]
         return {"ok": True, "deploys": [{k: x[k] for k in ("deployment_id", "prev_deployment_id", "ts", "migration_reversible")}
                                         | {"evidence_id": f"L{x['_line']}"} for x in recs]}
 

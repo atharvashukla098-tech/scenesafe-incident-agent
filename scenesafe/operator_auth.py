@@ -11,6 +11,7 @@ import hmac
 import json
 import os
 import secrets
+import stat
 import struct
 import time
 
@@ -67,13 +68,24 @@ class _Store:
 
     def save(self):
         p = _path()
-        tmp = p.with_suffix(".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            json.dump(self.data, f)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, p)
+        # unique name + O_EXCL|O_NOFOLLOW: a planted symlink/hardlink can never be opened, truncated or written
+        tmp = p.with_name(f"{p.name}.{os.getpid()}.{secrets.token_hex(8)}.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+                raise AuthError("operator store temp file is not a fresh regular file; refusing")
+            with os.fdopen(fd, "w") as f:
+                fd = None
+                json.dump(self.data, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, p)
+        except BaseException:
+            if fd is not None:
+                os.close(fd)
+            tmp.unlink(missing_ok=True)
+            raise
 
     def __exit__(self, *exc):
         fcntl.flock(self.lockf, fcntl.LOCK_UN)

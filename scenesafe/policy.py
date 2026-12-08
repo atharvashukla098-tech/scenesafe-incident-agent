@@ -126,14 +126,19 @@ def build_plans(incident_id, analysis, ctx, evidence_sha, target_state, state_ve
         if attack["compromised_sessions"]:
             comp = attack["compromised_sessions"][:25]
             extra = len(attack["compromised_sessions"]) - len(comp)
-            add("revoke_sessions", {"session_ids": comp, "user_recovery": "force_password_reset", "idempotency_key": ""},
-                [f"Option A revoke {len(comp)} explicit session IDs created from attacker IPs after a failure burst; "
-                 f"each user must reset the password (recovery path)."
-                 + (f" {extra} more need a follow-up plan (max 25 per plan)." if extra else ""),
-                 f"Collateral of A: 0/{n_legit} valid sessions (none of these sessions pass the legitimate-session test).",
-                 "Option B wildcard/global session revoke rejected: would log out every customer."],
-                {"num": 0, "den": n_legit, "ok": True, "wilson95_upper_bp": collateral_gate(0, n_legit)["wilson95_upper_bp"]},
-                sig="ATTACK:revoke_sessions")
+            rgate = collateral_gate(len(set(comp) & set(legit)), n_legit)   # computed, never assumed
+            rcf = [f"Option A revoke {len(comp)} explicit session IDs first created from attacker IPs at/after their "
+                   f"failure burst began; each user must reset the password (recovery path)."
+                   + (f" {extra} more need a follow-up plan (max 25 per plan)." if extra else ""),
+                   f"Collateral of A: {rgate['num']}/{rgate['den']} valid sessions (Wilson95 upper "
+                   f"{rgate['wilson95_upper_bp']}bp, limit 500bp, N>=20) -> {'PASS' if rgate['ok'] else 'ABSTAIN'}.",
+                   "Option B wildcard/global session revoke rejected: would log out every customer."]
+            if rgate["ok"]:
+                add("revoke_sessions", {"session_ids": comp, "user_recovery": "force_password_reset", "idempotency_key": ""},
+                    rcf, rgate, sig="ATTACK:revoke_sessions")
+            else:
+                add("revoke_sessions", None, rcf + ["Collateral not proven <= 5%: abstain."], rgate,
+                    status="REQUIRES_ESCALATION")
 
     if storm:
         sset = set(storm["sessions"])
