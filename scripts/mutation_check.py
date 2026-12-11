@@ -36,7 +36,7 @@ MUTANTS = [
     ("CIDR breadth cap removed", "scenesafe/act_core.py",
      '                raise Reject(403, "cap_cidr_too_broad")', "                pass", "tests/test_gates.py -k hard_caps"),
     ("aggregate active-rule cap removed", "scenesafe/act_core.py",
-     '            raise Reject(403, "cap_active_rules")', "            pass", "tests/test_gates.py -k aggregate"),
+     "MAX_ACTIVE_RULES = 10", "MAX_ACTIVE_RULES = 9999", "tests/test_gates.py -k aggregate"),
     ("deployment drift not checked", "scenesafe/act_core.py",
      '            if live != plan["expected_deployment_id"]:', "            if False:", "tests/test_gates.py -k drift"),
     ("evidence re-verification skipped at execution", "scenesafe/act_core.py",
@@ -84,7 +84,7 @@ MUTANTS = [
      '    http = [r for r in records if r["kind"] == "http" and "approve" not in (r.get("msg") or "")]',
      "tests/test_ingest_vault.py -k free_text"),
     ("ingest stops flagging suspicious text", "scenesafe/ingest.py",
-     "    suspicious = bool(_SUSPICIOUS.search(original))", "    suspicious = False",
+     '    suspicious = bool(_SUSPICIOUS.search(original) or _SUSPICIOUS.search(_SEP.sub(" ", original)))', "    suspicious = False",
      "tests/test_ingest_vault.py -k 'hostile or flag'"),
     ("duplicate JSON keys accepted", "scenesafe/canon.py",
      "            if k in d:\n                raise CanonError", "            if False:\n                raise CanonError",
@@ -115,7 +115,7 @@ MUTANTS = [
      '    if not approve_cb("execute_plan", args):', "    if False:",
      "tests/test_agent.py -k denial_is_final"),
     ("LLM loop skips approval for write tools", "scenesafe/agent/harness.py",
-     '            elif client.is_write(name) and name != "deny_plan" and not approve_cb(name, args):',
+     "            elif client.is_write(name) and not approve_cb(name, args):   # EVERY write, incl. deny_plan, asks the human",
      "            elif False:", "tests/test_agent.py -k write_call_pauses"),
 ]
 
