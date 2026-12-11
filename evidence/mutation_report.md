@@ -3,13 +3,13 @@
 Each row breaks one safety guard in a scratch copy of the code and runs the tests that should protect it.
 KILLED = the tests caught the broken guard (good). SURVIVED = the guard is not protected (bad).
 
-**35/35 mutants killed** in 48s.
+**39/39 mutants killed** in 56s.
 
 | Broken guard | File | Verdict | Test result |
 |---|---|---|---|
 | receipt signature not verified | `scenesafe/receipts.py` | KILLED | FAILED tests/test_gates.py::test_forged_signature_rejected - assert (200 == 403) |
 | receipt expiry ignored | `scenesafe/receipts.py` | KILLED | FAILED tests/test_gates.py::test_expired_receipt_403 - assert (200 == 403) |
-| receipt-to-plan binding skipped | `scenesafe/act_core.py` | KILLED | FAILED tests/test_gates.py::test_plan_row_tampered_after_approval - assert (2... |
+| receipt-to-plan binding skipped | `scenesafe/act_core.py` | KILLED | FAILED tests/test_gates.py::test_plan_row_tampered_after_approval - Assertion... |
 | replay checks removed (shared db + private ledger) | `scenesafe/act_core.py` | KILLED | FAILED tests/test_gates.py::test_replayed_receipt_403_zero_extra_mutations - ... |
 | private ledger ignored (shared db only) | `scenesafe/act_core.py` | KILLED | FAILED tests/test_reliability.py::test_act_private_ledger_blocks_replay_even_if_shared_db_is_tampered |
 | DENIED plans stay executable | `scenesafe/act_core.py` | KILLED | FAILED tests/test_gates.py::test_denied_plan_is_terminal_and_five_retries_mutate_nothing |
@@ -36,6 +36,10 @@ KILLED = the tests caught the broken guard (good). SURVIVED = the guard is not p
 | vault failure does not force abstention | `scenesafe/pipeline.py` | KILLED | FAILED tests/test_ingest_vault.py::test_vault_failure_means_abstain_zero_plans |
 | Gate 1 skips plan-hash confirmation | `scenesafe/approval_cli.py` | KILLED | FAILED tests/test_gates.py::test_gate1_refusals - Failed: DID NOT RAISE Appro... |
 | Gate 1 approves escalation-only plans | `scenesafe/approval_cli.py` | KILLED | FAILED tests/test_gates.py::test_gate1_refusals - scenesafe.db.IllegalTransit... |
+| Gate 2 capability not required | `scenesafe/act_core.py` | KILLED | FAILED tests/test_gate2.py::test_gate2_missing_capability_fails_closed - asse... |
+| Gate 2 signature not verified | `scenesafe/gate2.py` | KILLED | FAILED tests/test_gate2.py::test_gate2_expiry_and_signature_fail_closed - ass... |
+| Gate 2 expiry ignored | `scenesafe/gate2.py` | KILLED | FAILED tests/test_gate2.py::test_gate2_expiry_and_signature_fail_closed - Key... |
+| Gate 2 plan and receipt binding skipped | `scenesafe/act_core.py` | KILLED | FAILED tests/test_gate2.py::test_gate2_is_bound_to_plan_and_receipt - assert ... |
 | TOTP code replay allowed | `scenesafe/operator_auth.py` | KILLED | FAILED tests/test_reliability.py::test_operator_auth_pin_totp_lockout_replay |
 | operator lockout removed | `scenesafe/operator_auth.py` | KILLED | FAILED tests/test_reliability.py::test_operator_auth_pin_totp_lockout_replay |
 | read token can mutate target | `target_shop/server.py` | KILLED | FAILED tests/test_reliability.py::test_read_token_cannot_mutate_target - Fail... |
