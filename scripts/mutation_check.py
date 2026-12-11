@@ -100,6 +100,19 @@ MUTANTS = [
     ("Gate 1 approves escalation-only plans", "scenesafe/approval_cli.py",
      '    if p["status"] != "PENDING":\n        raise ApprovalError', '    if False:\n        raise ApprovalError',
      "tests/test_gates.py -k 'escalation or gate1_refusals'"),
+    ("Gate 2 capability not required", "scenesafe/act_core.py",
+     '            g2 = gate2.parse_and_verify(gate2_approval, self.pub, now)',
+     '            g2 = {"plan_id": plan_id, "receipt_id": receipt_id, "action_type": action_type, '
+     '"plan_hash": plan["plan_hash"], "caller_id": caller, "jti": "0" * 32}',
+     "tests/test_gate2.py -k missing"),
+    ("Gate 2 signature not verified", "scenesafe/gate2.py",
+     "    if not keys.verify(public, DOMAIN + body, sig):", "    if False:",
+     "tests/test_gate2.py -k expiry"),
+    ("Gate 2 expiry ignored", "scenesafe/gate2.py",
+     "    if not (1 <= ttl <= MAX_TTL and payload[\"issued_at\"] <= now + 5 and now < payload[\"expires_at\"]):",
+     "    if False:", "tests/test_gate2.py -k expiry"),
+    ("Gate 2 plan and receipt binding skipped", "scenesafe/act_core.py",
+     "        if not all(g2_bindings):", "        if False:", "tests/test_gate2.py -k bound_to_plan"),
     ("TOTP code replay allowed", "scenesafe/operator_auth.py",
      '        replay = counter is not None and counter <= rec["last_counter"]', "        replay = False",
      "tests/test_reliability.py -k operator_auth"),
@@ -169,7 +182,11 @@ def main(argv):
              "| Broken guard | File | Verdict | Test result |", "|---|---|---|---|"]
     lines += [f"| {n} | `{f}` | {v} | {d} |" for n, f, v, d in rows]
     out.write_text("\n".join(lines) + "\n")
-    print(f"\n{killed}/{len(rows)} killed -> {out.relative_to(REPO)}")
+    try:
+        shown_out = out.relative_to(REPO)
+    except ValueError:
+        shown_out = out
+    print(f"\n{killed}/{len(rows)} killed -> {shown_out}")
     return 0 if killed == len(rows) else 1
 
 

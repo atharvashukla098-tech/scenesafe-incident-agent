@@ -7,7 +7,7 @@ import threading
 import pytest
 
 from scenesafe import config, pipeline
-from scenesafe.act_server import build_act_app
+from scenesafe.act_server import GATE2_HEADER, build_act_app
 from scenesafe.mcp_http import catalog_sha256
 from scenesafe.ro_server import build_ro_app
 
@@ -127,13 +127,18 @@ def test_full_gate_flow_over_mcp(env, servers):
     d = json.loads(b["result"]["content"][0]["text"])
     assert d["receipt_ids"] == [rid] and d["plan_hash8"] == p["plan_hash"][:8]
     args = {"plan_id": p["plan_id"], "receipt_id": rid, "action_type": d["action_type"], "plan_hash8": d["plan_hash8"]}
-    s, b = post(act, call("execute_plan", args), ACT_TOK, PV)
+    denied_s, denied_b = post(act, call("execute_plan", args), ACT_TOK, PV)
+    denied = json.loads(denied_b["result"]["content"][0]["text"])
+    assert denied_s == 200 and denied["error"] == "gate2_missing" and env.mutations() == 0
+    g2 = env.gate2(p["plan_id"], rid)
+    s, b = post(act, call("execute_plan", args), ACT_TOK, {**PV, GATE2_HEADER: g2})
     assert json.loads(b["result"]["content"][0]["text"])["ok"] is True
     s, b = post(act, call("execute_plan", args), ACT_TOK, PV)       # replay
     assert json.loads(b["result"]["content"][0]["text"])["error"] == "receipt_replayed"
     s, b = post(ro, call("get_report", {"incident_id": iid}), RO_TOK, PV)
     rep = json.loads(b["result"]["content"][0]["text"])["report"]
-    assert rep["state_changes_without_valid_receipt"] == 0 and rep["rejections"] == {"receipt_replayed": 1}
+    assert rep["state_changes_without_valid_receipt"] == 0
+    assert rep["rejections"] == {"gate2_missing": 1, "receipt_replayed": 1}
 
 
 def test_catalog_drift_fails_closed(servers):

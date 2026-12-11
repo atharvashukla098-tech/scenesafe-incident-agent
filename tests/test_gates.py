@@ -175,8 +175,9 @@ def test_concurrent_double_spend_executes_exactly_once(env):
     rid = env.approve(pid)
     results = []
     h8 = env.conn.execute("SELECT plan_hash FROM plans WHERE plan_id=?", (pid,)).fetchone()[0][:8]
+    g2 = env.gate2(pid, rid)
     def go():
-        results.append(env.core.execute_plan(pid, rid, "rollback_deploy", h8, "executor"))
+        results.append(env.core.execute_plan(pid, rid, "rollback_deploy", h8, "executor", g2))
     ts = [threading.Thread(target=go) for _ in range(8)]
     [t.start() for t in ts]; [t.join() for t in ts]
     assert sum(1 for r in results if r["ok"]) == 1

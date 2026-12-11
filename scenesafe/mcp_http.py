@@ -40,8 +40,9 @@ class _Window:
 
 
 class Tool:
-    def __init__(self, name, description, schema, fn, read_only):
+    def __init__(self, name, description, schema, fn, read_only, request_header=None):
         self.name, self.description, self.schema, self.fn, self.read_only = name, description, schema, fn, read_only
+        self.request_header = request_header
 
     def definition(self):
         ann = {"readOnlyHint": True, "destructiveHint": False} if self.read_only else \
@@ -93,7 +94,7 @@ class McpApp:
             return False
 
     # --- rpc
-    def handle(self, req, caller):
+    def handle(self, req, caller, request_headers=None):
         rid, method, params = req.get("id"), req.get("method"), req.get("params") or {}
         if not isinstance(params, dict) or not isinstance(method, str):
             return {"jsonrpc": "2.0", "id": rid if isinstance(rid, (int, str)) else None,
@@ -120,7 +121,10 @@ class McpApp:
             except SchemaError as e:
                 return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": f"invalid arguments: {e}"}}
             try:
-                out = tool.fn(args, caller)
+                if tool.request_header:
+                    out = tool.fn(args, caller, (request_headers or {}).get(tool.request_header))
+                else:
+                    out = tool.fn(args, caller)
             except Exception as e:  # noqa: BLE001 - tool errors are reported, never crash the server
                 out = {"ok": False, "error": f"internal:{type(e).__name__}"}
             return {"jsonrpc": "2.0", "id": rid, "result": {
@@ -191,7 +195,7 @@ class McpApp:
                 if "id" not in req:  # notification
                     return self._send(202)
                 try:
-                    resp = app.handle(req, caller)
+                    resp = app.handle(req, caller, self.headers)
                 except Exception:  # noqa: BLE001 - malformed params must never kill the connection thread
                     resp = {"jsonrpc": "2.0", "id": req.get("id") if isinstance(req.get("id"), (int, str)) else None,
                             "error": {"code": -32603, "message": "internal error"}}

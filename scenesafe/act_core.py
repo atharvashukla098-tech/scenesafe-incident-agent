@@ -1,13 +1,13 @@
-"""scenesafe-act core: the only code path that mutates a target. Gate 2 lives in TrueForge; this is
-the server-side enforcement that holds even if the LLM or the approval UI misbehaves.
+"""scenesafe-act core: the only code path that mutates a target. It independently enforces Gate 1
+receipts and Gate 2 per-call operator capabilities even if the LLM or approval UI misbehaves.
 
-Order: plan lookup -> DENIED check -> Ed25519 receipt verification -> single-use consumption (PK lock
-under BEGIN IMMEDIATE) -> hard caps -> CAS execution -> reconcile on unknown outcome.
+Order: plan lookup -> Gate 1 receipt and Gate 2 capability verification -> single-use consumption
+(private ledgers plus BEGIN IMMEDIATE) -> hard caps -> CAS execution -> reconcile on unknown outcome.
 """
 import ipaddress
 import json
 
-from . import canary, config, db, receipts
+from . import canary, config, db, gate2, receipts
 from .adapters import AckLost, TargetRejected
 from .policy import plan_hash as compute_plan_hash
 from .schemas import validate_action_args, SchemaError
@@ -51,6 +51,8 @@ class ActCore:
         lc = db.connect(self.ledger_path)
         lc.execute("CREATE TABLE IF NOT EXISTS used(receipt_id TEXT PRIMARY KEY, nonce TEXT UNIQUE, "
                    "ts INTEGER NOT NULL, reason TEXT NOT NULL)")
+        lc.execute("CREATE TABLE IF NOT EXISTS used_gate2(jti TEXT PRIMARY KEY, ts INTEGER NOT NULL, "
+                   "plan_id TEXT NOT NULL, receipt_id TEXT NOT NULL)")
         lc.close()
         self.verify_evidence = verify_evidence
         self.window_s, self.probes = canary_window_seconds, canary_probes
@@ -58,10 +60,10 @@ class ActCore:
         self.canary_threads = []
 
     # ------------------------------------------------------------------ public tool entry points
-    def execute_plan(self, plan_id, receipt_id, action_type, plan_hash8, caller):
+    def execute_plan(self, plan_id, receipt_id, action_type, plan_hash8, caller, gate2_approval=None):
         conn = db.connect(self.db_path)
         try:
-            out = self._execute(conn, plan_id, receipt_id, action_type, plan_hash8, caller)
+            out = self._execute(conn, plan_id, receipt_id, action_type, plan_hash8, caller, gate2_approval)
             db.audit(conn, "act", "execute_plan", caller, "ALLOWED", out["status"], plan_id)
             return out
         except Reject as r:
@@ -195,7 +197,7 @@ class ActCore:
         return verdict, {"rules": present}
 
     # ------------------------------------------------------------------ internals
-    def _execute(self, conn, plan_id, receipt_id, action_type, plan_hash8, caller):
+    def _execute(self, conn, plan_id, receipt_id, action_type, plan_hash8, caller, gate2_approval):
         now = self.clock()
         if caller != EXECUTOR:
             raise Reject(403, "caller_not_authorized")
@@ -237,6 +239,19 @@ class ActCore:
         if plan["status"] != "APPROVED":
             raise Reject(409, f"plan_not_executable:{plan['status']}")
         try:
+            g2 = gate2.parse_and_verify(gate2_approval, self.pub, now)
+        except gate2.Gate2Error as e:
+            raise Reject(403, e.code) from None
+        g2_bindings = [
+            g2["plan_id"] == plan_id,
+            g2["receipt_id"] == receipt_id,
+            g2["action_type"] == plan["action_type"],
+            g2["plan_hash"] == plan["plan_hash"],
+            g2["caller_id"] == caller,
+        ]
+        if not all(g2_bindings):
+            raise Reject(403, "gate2_binding_mismatch")
+        try:
             validate_action_args(plan["action_type"], args)
         except SchemaError:
             raise Reject(403, "args_schema_violation") from None
@@ -262,6 +277,7 @@ class ActCore:
             sv = conn.execute("SELECT state_version FROM incidents WHERE incident_id=?", (plan["incident_id"],)).fetchone()
             if sv is None or sv["state_version"] != plan["expected_state_version"]:
                 raise Reject(409, "state_version_stale")
+            self._ledger_consume_gate2(g2["jti"], now, plan_id, receipt_id)
             self._ledger_consume(receipt_id, rc["nonce"], now, "executed")   # fails closed on any replay
             conn.execute("INSERT INTO consumed_receipts VALUES(?,?,?)", (receipt_id, now, "executed"))
             db.set_plan_status(conn, plan_id, "EXECUTING")
@@ -295,6 +311,16 @@ class ActCore:
             lc.execute("INSERT INTO used VALUES(?,?,?,?)", (receipt_id, nonce, now, reason))
         except sqlite3.IntegrityError:
             raise Reject(403, "receipt_replayed") from None
+        finally:
+            lc.close()
+
+    def _ledger_consume_gate2(self, jti, now, plan_id, receipt_id):
+        import sqlite3
+        lc = db.connect(self.ledger_path)
+        try:
+            lc.execute("INSERT INTO used_gate2 VALUES(?,?,?,?)", (jti, now, plan_id, receipt_id))
+        except sqlite3.IntegrityError:
+            raise Reject(403, "gate2_replayed") from None
         finally:
             lc.close()
 

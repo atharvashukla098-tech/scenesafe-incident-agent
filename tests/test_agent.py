@@ -45,10 +45,20 @@ def test_s1_agent_end_to_end(agent_env):
     # the agent cannot act before a human signs Gate 1
     assert harness.executor_scripted(pid, lambda *_: True, t)["outcome"] == "STOPPED"
     env.approve(pid)
+    missing = harness.executor_scripted(pid, lambda *_: True, t)
+    assert missing["outcome"] == "REJECTED" and missing["result"]["error"] == "gate2_missing"
+    assert env.mutations() == 0
     seen = []
-    res = harness.executor_scripted(pid, lambda tool, args: seen.append((tool, args)) or True, t)
+    issued = []
+    def authorize(args):
+        token = env.gate2(args["plan_id"], args["receipt_id"])
+        issued.append(token)
+        return token
+    res = harness.executor_scripted(pid, lambda tool, args: seen.append((tool, args)) or True, t,
+                                    gate2_token_cb=authorize)
     assert res["outcome"] == "EXECUTED" and env.mutations() == 1
     assert seen[0][0] == "execute_plan" and seen[0][1]["plan_id"] == pid          # human saw exact typed args
+    assert issued[0] not in json.dumps(t) and "X-SceneSafe-Gate2-Approval" in json.dumps(t)
     env.core._maybe_start_canary(env.conn, iid)
     assert canary.run_canary(config.db_path(), env.adapter, iid, 0.15, 20)["status"] == "RECOVERED"
     assert report.build(env.conn, iid)["state_changes_without_valid_receipt"] == 0

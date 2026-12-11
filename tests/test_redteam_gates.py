@@ -74,17 +74,18 @@ def test_rt2_toctou_between_gate1_and_gate2_fails_closed(env):
     pid = plans[0]["plan_id"]
     p = env.conn.execute("SELECT * FROM plans WHERE plan_id=?", (pid,)).fetchone()
     rcpt = env.approve(pid)
+    g2 = env.gate2(pid, rcpt)
 
     # Simulate target drift OR state_version bump between Gate 1 signing and Gate 2 execution
     env.shop.shop.s["current_deployment_id"] = "dep_0099"
-    res = env.core.execute_plan(pid, rcpt, p["action_type"], p["plan_hash"][:8], EXECUTOR)
+    res = env.core.execute_plan(pid, rcpt, p["action_type"], p["plan_hash"][:8], EXECUTOR, g2)
     assert res["ok"] is False and env.shop.shop.mutations == 0
 
     # Reset target, bump incident state_version (TOCTOU in DB) -> receipt_binding_mismatch
     env.shop.shop.s["current_deployment_id"] = p["expected_deployment_id"]
     with db.tx(env.conn):
         env.conn.execute("UPDATE incidents SET state_version = state_version + 1 WHERE incident_id=?", (iid,))
-    res2 = env.core.execute_plan(pid, rcpt, p["action_type"], p["plan_hash"][:8], EXECUTOR)
+    res2 = env.core.execute_plan(pid, rcpt, p["action_type"], p["plan_hash"][:8], EXECUTOR, g2)
     assert res2["ok"] is False and res2["error"] == "receipt_binding_mismatch"
     assert env.shop.shop.mutations == 0
 
@@ -97,12 +98,13 @@ def test_rt3_plan_hash_confusion_blocked(env):
         approval_cli.approve(env.conn, pid, "op1", "deadbeef", env.action_seed,
                              env.read_adapter, pipeline.verify, ["op1"])
     rcpt = env.approve(pid)
+    g2 = env.gate2(pid, rcpt)
     # Tamper plan args after Gate 1 signed receipt
     tampered_args = json.loads(p["args_json"])
     tampered_args["target_previous_deployment_id"] = "dep_0000"
     with db.tx(env.conn):
         env.conn.execute("UPDATE plans SET args_json=? WHERE plan_id=?", (json.dumps(tampered_args), pid))
-    res = env.core.execute_plan(pid, rcpt, p["action_type"], p["plan_hash"][:8], EXECUTOR)
+    res = env.core.execute_plan(pid, rcpt, p["action_type"], p["plan_hash"][:8], EXECUTOR, g2)
     assert res["ok"] is False and res["error"] == "receipt_binding_mismatch"
     assert env.shop.shop.mutations == 0
 

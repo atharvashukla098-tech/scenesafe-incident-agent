@@ -2,7 +2,7 @@ import threading
 
 import pytest
 
-from scenesafe import approval_cli, config, db, keys, pipeline
+from scenesafe import approval_cli, config, db, gate2, keys, pipeline
 from scenesafe.act_core import ActCore
 from scenesafe.adapters import HttpTargetAdapter
 from target_shop import generator, server as shop, waf
@@ -61,8 +61,23 @@ class Env:
 
     def execute(self, plan_id, receipt_id, caller="executor", **over):
         p = self.conn.execute("SELECT action_type, plan_hash FROM plans WHERE plan_id=?", (plan_id,)).fetchone()
+        token = over.get("gate2_approval")
+        if token is None:
+            try:
+                token = self.gate2(plan_id, receipt_id)
+            except gate2.Gate2Error:
+                token = None  # Preserve the Gate 1 failure under test; a real operator cannot mint this token.
         return self.core.execute_plan(plan_id, receipt_id, over.get("action_type", p["action_type"]),
-                                      over.get("plan_hash8", p["plan_hash"][:8]), caller)
+                                      over.get("plan_hash8", p["plan_hash"][:8]), caller, token)
+
+    def gate2(self, plan_id, receipt_id, approver="op1", now=None, ttl=60):
+        p = self.conn.execute("SELECT * FROM plans WHERE plan_id=?", (plan_id,)).fetchone()
+        row = self.conn.execute("SELECT blob FROM receipts WHERE receipt_id=? AND plan_id=?",
+                                (receipt_id, plan_id)).fetchone()
+        if p is None or row is None:
+            raise gate2.Gate2Error("no_such_gate1_receipt")
+        return gate2.issue(p, receipt_id, row["blob"], self.action_pub, self.action_seed, approver,
+                           p["plan_hash"][:8], db.now() if now is None else now, ttl=ttl)
 
     def mutations(self):
         return self.adapter.mutation_count()

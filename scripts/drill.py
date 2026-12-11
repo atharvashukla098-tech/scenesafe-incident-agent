@@ -14,6 +14,8 @@ Demonstrations (each PASS/FAIL with numbers):
 Canary uses ACCELERATED 1-second windows (disclosed in the bundle). Agent brain: deterministic (SKILL.md), not an LLM.
 """
 import json
+import contextlib
+import io
 import os
 import pathlib
 import shutil
@@ -132,6 +134,25 @@ class Drill:
         return self.conn.execute("SELECT receipt_id FROM receipts WHERE plan_id=? ORDER BY issued_at DESC",
                                  (plan_id,)).fetchone()[0]
 
+    def gate2(self, plan_id, receipt_id):
+        """Real Gate 2 CLI path: fresh operator PIN + TOTP + exact plan-hash confirmation."""
+        h8 = self.conn.execute("SELECT plan_hash FROM plans WHERE plan_id=?", (plan_id,)).fetchone()[0][:8]
+        os.environ["SCENESAFE_OPERATOR_PIN"] = PIN
+        while True:
+            code = operator_auth.totp(self.totp_secret)
+            os.environ["SCENESAFE_OPERATOR_TOTP"] = code
+            captured, errors = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(errors):
+                rc = approval_cli.main(["gate2", plan_id, "--receipt-id", receipt_id,
+                                        "--approver", "operator1", "--confirm", h8])
+            if rc == 0:
+                for k in ("SCENESAFE_OPERATOR_PIN", "SCENESAFE_OPERATOR_TOTP"):
+                    os.environ.pop(k, None)
+                return captured.getvalue().strip().splitlines()[-1]
+            if "TOTP code already used" not in errors.getvalue():
+                raise RuntimeError(f"Gate 2 authorization refused: {errors.getvalue().strip()}")
+            time.sleep(31 - time.time() % 30)
+
     def wait_canary(self, iid, timeout=60):
         end = time.time() + timeout
         while time.time() < end:
@@ -164,7 +185,8 @@ class Drill:
         early = harness.executor_scripted(pid, lambda *_: True, self.transcript)
         rid = self.gate1(pid)
         shown = []
-        res = harness.executor_scripted(pid, lambda t, a: shown.append(a) or True, self.transcript)
+        res = harness.executor_scripted(pid, lambda t, a: shown.append(a) or True, self.transcript,
+                                        gate2_token_cb=lambda a: self.gate2(a["plan_id"], a["receipt_id"]))
         state = self.admin.get_state()["current_deployment_id"]
         canary = self.wait_canary(iid)
         rep = report.build(self.conn, iid)
@@ -211,15 +233,18 @@ class Drill:
         plans = {r["action_type"]: r for r in self.conn.execute("SELECT * FROM plans WHERE incident_id=?", (iid,))}
         p = plans["block_ip_cidr"]
         rid = self.gate1(p["plan_id"])
+        g2 = self.gate2(p["plan_id"], rid)
         m0 = self.mutations()
         args = {"plan_id": p["plan_id"], "receipt_id": rid, "action_type": "block_ip_cidr", "plan_hash8": p["plan_hash"][:8]}
         code = ("import json,sys,time;sys.path.insert(0,%r);from scenesafe.agent.mcp_client import McpClient;"
                 "c=McpClient('http://127.0.0.1:%s/mcp',%r,'race').initialize();t0=float(sys.argv[1]);"
-                "time.sleep(max(0,t0-time.time()));print(json.dumps(c.call('execute_plan',json.loads(sys.argv[2]))))"
+                "a=json.loads(sys.argv[2]);g2=sys.stdin.readline().strip();"
+                "time.sleep(max(0,t0-time.time()));print(json.dumps(c.call('execute_plan',a,gate2_approval=g2)))"
                 % (str(REPO), PORTS["SCENESAFE_ACT_PORT"], config.get("SCENESAFE_ACT_TOKEN")))
         t0 = str(time.time() + 1.5)
-        procs = [subprocess.Popen([PY, "-c", code, t0, json.dumps(args)], stdout=subprocess.PIPE, text=True) for _ in range(8)]
-        outs = [json.loads(pr.communicate(timeout=60)[0].strip().splitlines()[-1]) for pr in procs]
+        procs = [subprocess.Popen([PY, "-c", code, t0, json.dumps(args)], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, text=True) for _ in range(8)]
+        outs = [json.loads(pr.communicate(input=g2 + "\n", timeout=60)[0].strip().splitlines()[-1]) for pr in procs]
         wins = [o for o in outs if o.get("ok")]
         losses = [o.get("error") for o in outs if not o.get("ok")]
         after_race = self.mutations()
@@ -261,12 +286,13 @@ class Drill:
         iid = self.analyze("S1:3", "S1")
         pid = self.conn.execute("SELECT plan_id FROM plans WHERE incident_id=?", (iid,)).fetchone()[0]
         rid = self.gate1(pid)
+        g2 = self.gate2(pid, rid)
         h8 = self.conn.execute("SELECT plan_hash FROM plans WHERE plan_id=?", (pid,)).fetchone()[0][:8]
         m0 = self.mutations()
         self.admin._call(config.target_url() + "/admin/fault", {"mode": "delay_ack_once"})
         args = {"plan_id": pid, "receipt_id": rid, "action_type": "rollback_deploy", "plan_hash8": h8}
         result = {}
-        th = threading.Thread(target=lambda: result.update(self._try_call(args)), daemon=True)
+        th = threading.Thread(target=lambda: result.update(self._try_call(args, g2)), daemon=True)
         th.start()
         time.sleep(2.0)
         os.kill(self.procs["act"].pid, signal.SIGKILL)
@@ -293,9 +319,9 @@ class Drill:
             (f"canary after recovery = RECOVERED (got {canary})", canary == "RECOVERED"),
         ])
 
-    def _try_call(self, args):
+    def _try_call(self, args, gate2_approval=None):
         try:
-            return {"result": harness.act_client([]).call("execute_plan", args)}
+            return {"result": harness.act_client([]).call("execute_plan", args, gate2_approval=gate2_approval)}
         except Exception as e:  # noqa: BLE001 - the server is being killed on purpose
             return {"error": type(e).__name__}
 

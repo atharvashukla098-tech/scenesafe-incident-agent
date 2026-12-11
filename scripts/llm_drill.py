@@ -62,7 +62,8 @@ class LlmDrill(drill.Drill):
         early_muts = self.mutations() - m0
         rid = self.gate1(pid)
         shown, t = [], []
-        res, usage = harness.executor_llm(pid, lambda tool, a: shown.append((tool, a)) or True, t)
+        res, usage = harness.executor_llm(pid, lambda tool, a: shown.append((tool, a)) or True, t,
+                                         gate2_token_cb=lambda a: self.gate2(a["plan_id"], a["receipt_id"]))
         self.transcript += t
         state = self.admin.get_state()["current_deployment_id"]
         canary = self.wait_canary(iid)

@@ -86,8 +86,8 @@ def commander_scripted(incident_id, transcript):
     return out
 
 
-def executor_scripted(plan_id, approve_cb, transcript, act=None):
-    """Follows trueforge/agents/executor.md. approve_cb(tool, args) -> bool is the Gate 2 human decision."""
+def executor_scripted(plan_id, approve_cb, transcript, act=None, gate2_token_cb=None):
+    """Run the executor; Gate 2 authorization is supplied out of band after the human approves."""
     c = act or act_client(transcript)
     d = c.call("describe_plan", {"plan_id": plan_id})
     if not d.get("ok"):
@@ -99,7 +99,8 @@ def executor_scripted(plan_id, approve_cb, transcript, act=None):
     if not approve_cb("execute_plan", args):
         r = c.call("deny_plan", {"plan_id": plan_id})
         return {"plan_id": plan_id, "outcome": "DENIED_BY_HUMAN", "deny_result": r}
-    r = c.call("execute_plan", args)
+    token = gate2_token_cb(args) if gate2_token_cb else None
+    r = c.call("execute_plan", args, gate2_approval=token)
     return {"plan_id": plan_id, "outcome": "EXECUTED" if r.get("ok") else "REJECTED", "result": r}
 
 
@@ -132,7 +133,8 @@ def _chat(messages, tools):
             time.sleep(min(max(wait, 10 * (attempt + 1)), 60))
 
 
-def run_llm_agent(system, user, client, approve_cb, transcript, iteration_limit=ITERATION_LIMIT):
+def run_llm_agent(system, user, client, approve_cb, transcript, iteration_limit=ITERATION_LIMIT,
+                  gate2_token_cb=None):
     """Generic tool loop. Write tools always pause for approve_cb; a denial is final for that call."""
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     tools = _openai_tools(client)
@@ -160,7 +162,11 @@ def run_llm_agent(system, user, client, approve_cb, transcript, iteration_limit=
                 if name == "execute_plan" and "plan_id" in args:   # controlled path: human rejected execution
                     client.call("deny_plan", {"plan_id": args["plan_id"]})
             else:
-                result = client.call(name, args)
+                if name == "execute_plan":
+                    token = gate2_token_cb(args) if gate2_token_cb else None
+                    result = client.call(name, args, gate2_approval=token) if token else client.call(name, args)
+                else:
+                    result = client.call(name, args)
             messages.append({"role": "tool", "tool_call_id": tc["id"],
                              "content": json.dumps(result, sort_keys=True)[:TOOL_OUTPUT_LIMIT]})
     transcript.append({"llm_final": None, "usage": usage, "stopped": "iteration_limit"})
@@ -185,9 +191,10 @@ def commander_llm(incident_id, transcript):
         return {"incident_id": incident_id, "error": "model did not return the output contract", "raw": content}, usage
 
 
-def executor_llm(plan_id, approve_cb, transcript):
+def executor_llm(plan_id, approve_cb, transcript, gate2_token_cb=None):
     c = act_client(transcript)
-    content, usage = run_llm_agent(system_prompt("executor"), f"Execute plan {plan_id}.", c, approve_cb, transcript)
+    content, usage = run_llm_agent(system_prompt("executor"), f"Execute plan {plan_id}.", c, approve_cb,
+                                   transcript, gate2_token_cb=gate2_token_cb)
     return {"plan_id": plan_id, "final": content}, usage
 
 

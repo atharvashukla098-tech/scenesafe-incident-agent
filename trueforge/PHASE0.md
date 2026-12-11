@@ -20,9 +20,9 @@ Do not add `-sdk`, `-ui`, `-core` as direct deps unless code imports them. Label
 | 2 | Boot Chat UI on 127.0.0.1; snapshot `GET /api/v1/capabilities`; Zep memory unconfigured, auto model-routing OFF, generative_ui OFF | UNVERIFIED |
 | 3 | Add both MCP servers over HTTP with distinct bearer tokens. Confirm TrueForge's MCP client sends `MCP-Protocol-Version` on every post-initialize request (our servers reject without it) | UNVERIFIED |
 | 4 | Which versions TrueForge negotiates; if not in `SUPPORTED_MCP_VERSIONS` (scenesafe/config.py), add it | UNVERIFIED |
-| 5 | Dummy `@destructive` tool: capture `tool.approval_required` and `turn.update` paused-state SSE shapes. Subscribe to the paused turn from the latest event id BEFORE sending `user.tool_approval`; keep SDK camelCase and HTTP snake_case separate | UNVERIFIED |
+| 5 | Dummy `@destructive` tool: capture `tool.approval_required` and `turn.update` paused-state SSE shapes. Subscribe to the paused turn from the latest event id BEFORE sending `user.tool_approval`; then confirm the trusted MCP client can obtain a fresh Gate 2 capability after each approval and send `X-SceneSafe-Gate2-Approval` without placing it in model context or transcripts | UNVERIFIED |
 | 6 | What the harness does on denial: confirm the agent can then call `deny_plan`; confirm `iteration_limit` stops 5 prompted retries (backend already returns 403 `plan_denied` for each) | UNVERIFIED |
-| 7 | Standing approval red-team: grant one, call `execute_plan` with different args, expect 403 from Gate 1 binding | UNVERIFIED |
+| 7 | Gate 2 red-team: with a valid Gate 1 receipt and `SCENESAFE_ACT_TOKEN`, call `execute_plan` directly without the Gate 2 header and expect `gate2_missing`; then test a valid, expired, mismatched and replayed capability | UNVERIFIED |
 | 8 | Does `readOnlyHint` / `destructiveHint` drive `is_approval_required`? Inspect a trace. Our annotations: RO tools readOnly=true, `execute_plan`/`deny_plan` readOnly=false destructive=true | UNVERIFIED |
 | 9 | Sub-agent live tool list (dump it); confirm Ops/Security only see `scenesafe-ro`; confirm max parallelism setting name | UNVERIFIED |
 | 10 | SKILL.md loading: does it require a sandbox (Daytona)? If yes, use an empty Daytona org, short-expiry key, sanitized aggregates only, zero SceneSafe keys or `scenesafe-act` tokens | UNVERIFIED |
@@ -40,7 +40,7 @@ hard caps, CAS rollback with real ack loss, canary math, vault tamper detection.
 |---|---|
 | `commander_scripted` / `commander_llm`, attached to `scenesafe-ro` only | Commander agent, MCP server `scenesafe-ro` only, skill `evidence-first` |
 | `_ops_subagent`, `_security_subagent`, `MAX_PARALLEL_SUB_AGENTS=2` | native read-only sub-agents with `scenesafe-ro` only |
-| `approve_cb` before every write tool call | per-call `tool.approval_required` -> one-time `user.tool_approval` |
+| `approve_cb` before every write tool call plus local Gate 2 capability | per-call `tool.approval_required` -> one-time `user.tool_approval`; trusted MCP transport sends `X-SceneSafe-Gate2-Approval` after the pause |
 | on denial: `deny_plan` once, then stop | denial handler; `iteration_limit` stops retries |
 | `TOOL_OUTPUT_LIMIT = 4000` chars | truncation threshold / preview settings |
 | `ITERATION_LIMIT = 12` | `iteration_limit` |

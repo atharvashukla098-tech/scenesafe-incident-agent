@@ -5,7 +5,7 @@ import json
 import time
 import urllib.parse
 
-from .. import config
+from .. import config, gate2
 
 
 class McpError(Exception):
@@ -22,11 +22,12 @@ class McpClient:
         self._id = 0
         self.tools = {}
 
-    def _post(self, body, with_version=True):
+    def _post(self, body, with_version=True, extra_headers=None):
         h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
              "Authorization": f"Bearer {self.token}"}
         if with_version and self.version:
             h["MCP-Protocol-Version"] = self.version
+        h.update(extra_headers or {})
         c = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
         try:
             c.request("POST", self.path, json.dumps(body), h)
@@ -36,8 +37,11 @@ class McpClient:
         finally:
             c.close()
         data = json.loads(raw) if raw else None
-        self.transcript.append({"ts": time.time(), "server": self.name, "request": body, "http_status": status,
-                                "response": data})
+        entry = {"ts": time.time(), "server": self.name, "request": body, "http_status": status,
+                 "response": data}
+        if extra_headers:
+            entry["sensitive_headers_sent"] = sorted(extra_headers)
+        self.transcript.append(entry)
         return status, data
 
     def initialize(self):
@@ -56,10 +60,15 @@ class McpClient:
         self.tools = {t["name"]: t for t in d["result"]["tools"]}
         return self
 
-    def call(self, name, arguments):
+    def call(self, name, arguments, gate2_approval=None):
+        if gate2_approval is not None and name != "execute_plan":
+            raise ValueError("Gate 2 approval is only valid for execute_plan")
         self._id += 1
+        headers = None
+        if gate2_approval:
+            headers = {gate2.HEADER: gate2_approval}
         s, d = self._post({"jsonrpc": "2.0", "id": self._id, "method": "tools/call",
-                           "params": {"name": name, "arguments": arguments}})
+                           "params": {"name": name, "arguments": arguments}}, extra_headers=headers)
         if s != 200:
             raise McpError(f"HTTP {s}: {d}")
         if "error" in d:

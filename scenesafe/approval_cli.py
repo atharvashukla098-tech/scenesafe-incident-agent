@@ -1,9 +1,10 @@
-"""Gate 1: out-of-band localhost approval CLI. The only process that holds the action private key.
+"""Gate 1 and per-call Gate 2: out-of-band local approval CLI. Only this gateway holds the action private key.
 
 Usage:
   python -m scenesafe.approval_cli list
   python -m scenesafe.approval_cli show PLAN_ID
   python -m scenesafe.approval_cli approve PLAN_ID --approver NAME [--confirm HASH8]
+  python -m scenesafe.approval_cli gate2 PLAN_ID --receipt-id RCPT --approver NAME [--confirm HASH8]
   python -m scenesafe.approval_cli deny PLAN_ID --approver NAME
 Typing the first 8 chars of the plan hash proves the operator saw the exact plan being signed.
 """
@@ -12,7 +13,7 @@ import json
 import os
 import sys
 
-from . import config, db, keys, receipts
+from . import config, db, gate2, keys, receipts
 from .adapters import AckLost, TargetRejected
 from .operator_auth import AuthError, authenticate, enroll, otpauth_uri
 
@@ -106,7 +107,7 @@ def _login(conn, name, action, plan_id):
     except (KeyError, OSError):
         os_user = f"uid{uid}"     # numeric service account without a passwd entry
     who = f"{name} (os_user={os_user}, uid={uid})"
-    db.audit(conn, "gate1", "login", name, "ALLOWED", who, plan_id)
+    db.audit(conn, "gate2" if action == "gate2" else "gate1", "login", name, "ALLOWED", who, plan_id)
     return True
 
 
@@ -117,13 +118,15 @@ def main(argv=None):
     sub.add_parser("list")
     sp = sub.add_parser("enroll")
     sp.add_argument("operator")
-    for c in ("show", "approve", "deny"):
+    for c in ("show", "approve", "gate2", "deny"):
         s = sub.add_parser(c)
         s.add_argument("plan_id")
         if c != "show":
             s.add_argument("--approver", required=True)
-        if c == "approve":
+        if c in ("approve", "gate2"):
             s.add_argument("--confirm")
+        if c == "gate2":
+            s.add_argument("--receipt-id", required=True)
     a = ap.parse_args(argv)
     if a.cmd == "enroll":
         import getpass
@@ -156,6 +159,27 @@ def main(argv=None):
             print(f"{a.plan_id} DENIED (terminal)")
             return 0
         p = _plan(conn, a.plan_id)
+        if a.cmd == "gate2":
+            if a.approver not in allowed:
+                raise ApprovalError("approver not in operator allowlist")
+            if not _login(conn, a.approver, "gate2", a.plan_id):
+                return 2
+            row = conn.execute("SELECT blob FROM receipts WHERE receipt_id=? AND plan_id=?",
+                               (a.receipt_id, a.plan_id)).fetchone()
+            if row is None:
+                raise ApprovalError("no Gate 1 receipt for this plan")
+            print(render(p))
+            print(f"Gate 2 request: execute_plan(plan_id={a.plan_id}, receipt_id={a.receipt_id}, "
+                  f"action_type={p['action_type']}, plan_hash8={p['plan_hash'][:8]})")
+            confirm = a.confirm or input("Type the 8-char plan hash to authorize this exact call: ").strip()
+            seed = keys.read_secret(config.key_path("ACTION_SIGNING_KEY_PATH"))
+            pub = keys.read_hex(config.key_path("ACTION_PUBLIC_KEY_PATH"))
+            ttl = config.get_int("GATE2_TTL_SECONDS", gate2.DEFAULT_TTL)
+            token = gate2.issue(p, a.receipt_id, row["blob"], pub, seed, a.approver, confirm, db.now(), ttl=ttl)
+            db.audit(conn, "gate2", "authorize_execute_plan", a.approver, "ALLOWED",
+                     f"one-call capability issued (ttl={ttl}s)", a.plan_id)
+            print(f"Gate 2 capability (valid {ttl}s; send only as X-SceneSafe-Gate2-Approval):\n{token}")
+            return 0
         if not _login(conn, a.approver, "approve", a.plan_id):
             return 2
         print(render(p))
@@ -168,7 +192,7 @@ def main(argv=None):
                       ttl=config.get_int("RECEIPT_TTL_SECONDS", 600))
         print(f"APPROVED. receipt_id={rid}")
         return 0
-    except (ApprovalError, db.IllegalTransition) as e:
+    except (ApprovalError, gate2.Gate2Error, db.IllegalTransition) as e:
         print(f"REFUSED: {e}", file=sys.stderr)
         return 2
 

@@ -2,7 +2,7 @@
 Attach it to exactly one agent (the Executor), never to an agent that spawns sub-agents."""
 import sys
 
-from . import config, keys
+from . import config, gate2, keys
 from .act_core import ActCore
 from .adapters import HttpTargetAdapter
 from .mcp_http import McpApp, Tool
@@ -10,6 +10,7 @@ from .schemas import obj, S
 
 PLAN = S(r"^plan_[a-z0-9_]{3,48}$")
 RCPT = S(r"^rcpt_[a-f0-9]{16,32}$")
+GATE2_HEADER = gate2.HEADER
 
 
 def build_act_app(core: ActCore, tokens, port, manifest_path):
@@ -18,11 +19,14 @@ def build_act_app(core: ActCore, tokens, port, manifest_path):
              obj({"plan_id": PLAN}), lambda a, c: core.describe_plan(a["plan_id"]), True),
         Tool("execute_plan",
              "WRITE. Execute one human-approved ActionPlan. Requires the Gate 1 receipt_id; the server verifies the "
-             "Ed25519 receipt, single use, hard caps and target CAS. Fails closed with 403 otherwise.",
+             "Ed25519 receipt and a short-lived, single-use Gate 2 operator capability in the " + GATE2_HEADER +
+             " HTTP header, then enforces hard caps and target CAS. Fails closed with 403 otherwise.",
              obj({"plan_id": PLAN, "receipt_id": RCPT,
                   "action_type": S(enum=["rollback_deploy", "block_ip_cidr", "revoke_sessions", "enable_adaptive_rate_limit"]),
                   "plan_hash8": S("^[a-f0-9]{8}$")}),
-             lambda a, c: core.execute_plan(a["plan_id"], a["receipt_id"], a["action_type"], a["plan_hash8"], c), False),
+             lambda a, c, g2: core.execute_plan(a["plan_id"], a["receipt_id"], a["action_type"],
+                                                 a["plan_hash8"], c, g2), False,
+             request_header=GATE2_HEADER),
         Tool("deny_plan",
              "WRITE (safe direction only). Record that the human denied this plan: sets it to terminal DENIED and "
              "invalidates its receipts. Cannot approve or execute anything.",

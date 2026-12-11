@@ -1,4 +1,4 @@
-"""Gate 1 operator authentication: scrypt PIN + RFC 6238 TOTP, lockout, TOTP replay protection.
+"""Gate 1 and Gate 2 operator authentication: scrypt PIN + RFC 6238 TOTP, lockout, TOTP replay protection.
 
 Store: OPERATORS_FILE (default data/operators.json), mode 600, written atomically under a file lock.
 Honest limit: this authenticates a person at a local terminal. Anyone with root, or with the OS account
